@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#000000">
-<title>Assistente</title>
+<title>Gilda</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icona-192.png">
 <link rel="apple-touch-icon" href="icona-192.png">
@@ -22,15 +22,15 @@
   <canvas id="figura" aria-hidden="true"></canvas>
   <p id="stato" role="status">Pronto</p>
   <p id="tua"></p>
-  <p id="testo" aria-live="polite">Tieni premuto il tasto e chiedimi a che punto è un progetto.</p>
+  <p id="testo" aria-live="polite">Tieni premuto il tasto e chiedimi dell'Officina, o di' «Segna che…».</p>
 </main>
 <footer>
   <button id="parla" aria-label="Tieni premuto per parlare"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="etichetta">Tieni premuto</span></button>
 </footer>
 <dialog id="info">
-  <h2>Assistente <small id="versione"></small></h2>
+  <h2>Gilda <small id="versione"></small></h2>
   <dl>
-    <dt>Dati dei progetti</dt><dd id="i-riassunto">non letti</dd>
+    <dt>Dati dell'Officina</dt><dd id="i-riassunto">non letti</dd>
     <dt>Collegamenti voce di oggi</dt><dd id="i-live">0</dd>
     <dt>Risposte con la strada semplice</dt><dd id="i-semplici">0</dd>
     <dt>Scambi che ricordo</dt><dd id="i-scambi">0</dd>
@@ -40,8 +40,14 @@
     <label><input type="radio" name="modo" value="auto" checked> In diretta <small>se non regge passa da sola alla semplice</small></label>
     <label><input type="radio" name="modo" value="semplice"> Semplice <small>legge la voce del telefono</small></label>
   </fieldset>
+  <button id="apri-note" class="riga">Le mie note</button>
   <button id="dimentica" class="riga">Dimentica il discorso</button>
   <button id="chiudi-info" class="riga forte">Chiudi</button>
+</dialog>
+<dialog id="note">
+  <h2>Le mie note</h2>
+  <div id="elenco-note"></div>
+  <button id="chiudi-note" class="riga forte">Chiudi</button>
 </dialog>
 <dialog id="attiva">
   <h2>Collega questo telefono</h2>
