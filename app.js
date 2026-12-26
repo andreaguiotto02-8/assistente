@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE = '0.1.0';
+const VERSIONE = '0.1.1';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 350, RIPOSO_MS = 120000;
@@ -55,7 +55,7 @@ function apriLive() {
   if (aprendo) return aprendo;
   linea(null, 'Mi collego…');
   aprendo = (async () => {
-    const g = await server('live');
+    const g = await server('live', { riserva: falliti > 0 });
     return await new Promise((ok, no) => {
       const w = new WebSocket(g.indirizzo + '?access_token=' + encodeURIComponent(g.gettone)); w.binaryType = 'arraybuffer';
       const scade = setTimeout(() => { w.onclose = null; w.close(); no(new Error('rete')); }, 12000);
