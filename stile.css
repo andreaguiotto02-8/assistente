@@ -29,6 +29,8 @@ label{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-height:48px;
 input[type=radio]{accent-color:var(--az);width:20px;height:20px}
 .riga{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--linea);background:none;color:var(--tx);font:inherit;font-weight:600;margin-top:10px}
 .riga.forte{background:var(--az);color:#00131f;border-color:var(--az)}
+.nota{display:flex;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--linea);padding:10px 0}.nota p{overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}.nota small{color:var(--mu)}
+.nota button{flex:none;min-height:48px;min-width:84px;border-radius:12px;border:1px solid var(--linea);background:none;color:var(--az2);font:inherit}
 #link{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--linea);background:#000;color:var(--tx);font-size:16px;padding:0 12px;margin-top:14px;user-select:text;-webkit-user-select:text}
 #attiva-errore{color:var(--ko);min-height:22px;margin-top:6px}
 @media (orientation:landscape) and (max-height:560px){body{display:grid;grid-template:auto 1fr/1fr minmax(220px,34%)}header{grid-column:1/3}footer{align-items:center}#testo{height:4.2em;font-size:16px}}
