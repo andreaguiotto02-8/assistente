@@ -2,7 +2,7 @@
 const VERSIONE = '0.2.0';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo';
 const $ = id => document.getElementById(id);
-const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 350, RIPOSO_MS = 120000;
+const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
 
 // ---------- accesso (arriva dal QR del Lenovo: #s=server&c=codice) ----------
 function leggiLink(t) {
@@ -21,7 +21,12 @@ async function server(azione, dati, ms = 25000) {
 // ---------- schermata ----------
 let stato = 'pronto';
 const NOMI = { pronto: PRONTO, ascolto: 'Ti ascolto', penso: 'Ci penso', parlo: 'Rispondo', errore: 'Qualcosa non va', spento: 'Da collegare' };
-function mostra(s, testo) { stato = s; Figura.stato(s); $('stato').textContent = NOMI[s]; if (testo !== undefined) scrivi(testo); }
+let sveglio = null; // schermo acceso mentre si parla
+async function schermo(si) {
+  if (!navigator.wakeLock) return;
+  try { if (si && !sveglio) { sveglio = navigator.wakeLock.request('screen'); await sveglio; } else if (!si && sveglio) { const w = sveglio; sveglio = null; (await w).release(); } } catch { sveglio = null; }
+}
+function mostra(s, testo) { stato = s; schermo(s === 'ascolto' || s === 'penso' || s === 'parlo'); Figura.stato(s); $('stato').textContent = NOMI[s]; if (testo !== undefined) scrivi(testo); }
 function scrivi(t) { // testo breve: solo l'ultima parte, a frasi intere se si puo'
   t = t.trim(); if (t.length > 170) { const c = t.slice(-170), k = c.search(/[.!?]\s/); t = k >= 0 && k < 110 ? c.slice(k + 2) : '…' + c.slice(c.indexOf(' ')); }
   $('testo').textContent = t;
@@ -63,7 +68,7 @@ function apriLive() {
       w.onclose = () => { clearTimeout(scade); no(new Error('rete')); if (live === w) { live = null; linea(null, 'A riposo'); if (turno && turno.modo === 'live' && turno.rilasciato) ripiega(turno); } };
       w.onmessage = m => {
         const j = JSON.parse(typeof m.data === 'string' ? m.data : new TextDecoder().decode(m.data));
-        if (j.setupComplete) { clearTimeout(scade); live = w; linea(true, 'Voce in diretta'); ok(w); return; }
+        if (j.setupComplete) { clearTimeout(scade); live = w; w.nato = Date.now(); linea(true, 'Voce in diretta'); ok(w); return; }
         if (j.goAway) { w.vecchio = true; return; } // finisce la risposta, poi si ricollega ricordando il discorso
         if (j.toolCall) strumenti(w, j.toolCall);
         if (j.serverContent) arriva(j.serverContent);
@@ -132,33 +137,40 @@ function leggi(testo, id) {
   });
 }
 
-// ---------- tasto: tieni premuto ----------
+// ---------- tasto: un tocco accende il microfono, un altro lo spegne e manda ----------
 let numero = 0, giu = false;
 async function premi() {
   if (giu || !accesso) { if (!accesso) $('attiva').showModal(); return; }
-  giu = true; $('parla').classList.add('giu'); $('etichetta').textContent = 'Rilascia per inviare';
+  giu = true; $('parla').classList.add('giu'); $('etichetta').textContent = 'Tocca per inviare';
   if (turno) clearTimeout(turno.attesa);
   Audio2.zitto(); vocePronta = false; clearTimeout(riposo);
   const t = turno = { id: ++numero, modo: modo(), pezzi: [], mandati: 0, inizio: Date.now(), domanda: '', risposta: '', rilasciato: false, suono: false, w: null };
   t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
   mostra('ascolto', ''); $('tua').textContent = '';
   if (navigator.vibrate) navigator.vibrate(12);
-  if (live && live.vecchio) chiudiLive();
+  if (live && (live.vecchio || Date.now() - live.nato > FRESCO_MS)) chiudiLive(); // si ricollega con i dati di adesso, ricordando il discorso
   if (t.modo === 'live') t.collegato = apriLive().then(w => { if (turno !== t) return; t.w = w; manda(w, { activityStart: {} }); svuota(t); }, e => { t.errore = e; });
-  t.microfono = Audio2.ascolta(p => { t.pezzi.push(p); if (t.w) svuota(t); });
+  t.microfono = Audio2.ascolta(p => { t.pezzi.push(p); if (t.w) svuota(t); silenzio(t); });
   try { await t.microfono; if (!giu && turno !== t) Audio2.smetti(); } catch (e) { if (turno === t) { turno = null; molla(); clearTimeout(t.limite); sbaglio(e); } }
 }
-function svuota(t) { while (t.mandati < t.pezzi.length) invia(t.w, t.pezzi[t.mandati++]); }
-function molla() { giu = false; $('parla').classList.remove('giu'); $('etichetta').textContent = 'Tieni premuto'; }
-async function rilascia() {
+// Otto si e' dimenticato il secondo tocco: dopo un silenzio lungo il microfono si spegne da solo
+function silenzio(t) {
+  if (!giu || turno !== t) return;
+  const l = Audio2.livelloMic(), ora = Date.now();
+  t.fondo = t.fondo === undefined ? Math.min(l, 0.05) : l < t.fondo ? l : t.fondo + (l - t.fondo) * 0.01; // rumore della stanza
+  if (l > Math.max(0.1, Math.min(t.fondo * 2.5, 0.5))) t.voce = ora;
+  if (t.voce ? ora - t.voce > SILENZIO_MS : ora - t.inizio > NIENTE_MS) rilascia(!t.voce);
+}
+function svuota(t) { if (turno !== t || t.w.readyState !== 1) return; while (t.mandati < t.pezzi.length) invia(t.w, t.pezzi[t.mandati++]); }
+function molla() { giu = false; $('parla').classList.remove('giu'); $('etichetta').textContent = 'Tocca e parla'; }
+async function rilascia(niente) {
   if (!giu) return; molla();
   const t = turno; if (!t) return; clearTimeout(t.limite);
-  const breve = Date.now() - t.inizio < MINIMO_MS;
-  if (!breve) mostra('penso');
+  if (!niente) mostra('penso');
   try { await t.microfono; } catch { return; }
   await Audio2.smetti();
   if (turno !== t) return;
-  if (breve || t.pezzi.length < 3) { if (t.w) { chiudiLive(); } turno = null; return mostra('pronto', 'Tieni premuto il tasto mentre parli, poi rilascia.'); }
+  if (niente || t.pezzi.length < 3) { if (t.w) { chiudiLive(); } turno = null; return mostra('pronto', 'Non ho sentito niente. Tocca il tasto, parla e tocca di nuovo.'); }
   if (t.modo !== 'live') return semplice(t);
   await t.collegato;
   if (turno !== t) return;
@@ -167,11 +179,13 @@ async function rilascia() {
   t.attesa = setTimeout(() => ripiega(t), 9000);
 }
 const tasto = $('parla');
-tasto.addEventListener('pointerdown', e => { if (e.button) return; e.preventDefault(); try { tasto.setPointerCapture(e.pointerId); } catch {} premi(); });
-for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) tasto.addEventListener(n, () => rilascia());
+tasto.addEventListener('click', () => {
+  if (!giu) return premi();
+  if (turno && Date.now() - turno.inizio < MINIMO_MS) return; // doppio tocco per sbaglio
+  rilascia();
+});
+tasto.addEventListener('keydown', e => { if (e.repeat) e.preventDefault(); });
 tasto.addEventListener('contextmenu', e => e.preventDefault());
-tasto.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); premi(); } });
-tasto.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); rilascia(); } });
 // app non piu' davanti: microfono spento, niente voce, collegamento chiuso
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
@@ -191,7 +205,7 @@ $('apri-info').onclick = () => { if (!accesso) return $('attiva').showModal(); t
 async function leggiNote() {
   const v = $('elenco-note'); v.textContent = 'Un attimo…';
   try {
-    const { note } = await server('note'); v.textContent = note.length ? '' : 'Ancora nessuna. Tieni premuto e di\': «Segna che…»';
+    const { note } = await server('note'); v.textContent = note.length ? '' : 'Ancora nessuna. Tocca il tasto e di\': «Segna che…»';
     for (const n of note) {
       const r = document.createElement('div'), d = document.createElement('div'), p = document.createElement('p'), s = document.createElement('small'), b = document.createElement('button');
       r.className = 'nota'; p.textContent = n.testo; s.textContent = `${n.tipo} · ${n.il}`; b.textContent = 'Togli'; let z = 0;
