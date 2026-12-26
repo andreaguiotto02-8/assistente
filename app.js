@@ -1,0 +1,188 @@
+'use strict';
+const VERSIONE = '0.1.0';
+const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo';
+const $ = id => document.getElementById(id);
+const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 350, RIPOSO_MS = 120000;
+
+// ---------- accesso (arriva dal QR del Lenovo: #s=server&c=codice) ----------
+function leggiLink(t) {
+  const h = new URLSearchParams(String(t).trim().replace(/^[^#]*#/, '')), s = h.get('s') || '', c = h.get('c') || '';
+  return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,}\/exec$/.test(s) && /^[\w-]{20,}$/.test(c) ? { server: s, codice: c } : null;
+}
+let accesso = null;
+try { accesso = JSON.parse(localStorage.getItem(CHIAVE_ACCESSO)); } catch {}
+if (location.hash.length > 1) { const n = leggiLink(location.hash); if (n) { accesso = n; localStorage.setItem(CHIAVE_ACCESSO, JSON.stringify(n)); } history.replaceState(null, '', location.pathname); }
+
+async function server(azione, dati, ms = 25000) {
+  const r = await fetch(accesso.server, { method: 'POST', body: JSON.stringify({ codice: accesso.codice, azione, ...dati }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: AbortSignal.timeout(ms) });
+  const j = await r.json(); if (!j.ok) throw new Error(j.errore || 'server'); return j;
+}
+
+// ---------- schermata ----------
+let stato = 'pronto';
+const NOMI = { pronto: PRONTO, ascolto: 'Ti ascolto', penso: 'Ci penso', parlo: 'Rispondo', errore: 'Qualcosa non va', spento: 'Da collegare' };
+function mostra(s, testo) { stato = s; Figura.stato(s); $('stato').textContent = NOMI[s]; if (testo !== undefined) scrivi(testo); }
+function scrivi(t) { // testo breve: solo l'ultima parte, a frasi intere se si puo'
+  t = t.trim(); if (t.length > 170) { const c = t.slice(-170), k = c.search(/[.!?]\s/); t = k >= 0 && k < 110 ? c.slice(k + 2) : '…' + c.slice(c.indexOf(' ')); }
+  $('testo').textContent = t;
+}
+function linea(ok, t) { $('punto').className = 'punto ' + (ok === null ? '' : ok ? 'ok' : 'ko'); $('collegamento').textContent = t; }
+Figura.livello(s => s === 'ascolto' ? Audio2.livelloMic() : s === 'parlo' ? (vocePronta ? 0.35 + 0.3 * Math.sin(performance.now() / 90) : Audio2.livelloVoce()) : 0);
+const ERRORI = { codice: 'Il codice non è più valido: ricollega il telefono dal Lenovo.', troppe: 'Per oggi ho finito le richieste gratuite. Riparto domani alle 9.', gemini: 'Gemini non risponde. Riprova tra un minuto.', microfono: 'Non posso usare il microfono: dammi il permesso nelle impostazioni del sito.', rete: 'Non riesco a collegarmi. Controlla internet e riprova.', audio: 'Non ho sentito bene. Riprova.' };
+function sbaglio(e) {
+  const m = /NotAllowed|NotFound|NotReadable/.test(e && e.name) ? 'microfono' : ERRORI[e && e.message] ? e.message : 'rete';
+  if (m === 'codice') { accesso = null; localStorage.removeItem(CHIAVE_ACCESSO); }
+  mostra('errore', ERRORI[m]); linea(false, 'Non collegato');
+  if (!accesso) $('attiva').showModal();
+}
+
+// ---------- utilita' ----------
+function b64(u) { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); }
+function daB64(t) { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function wav(pezzi) {
+  const n = pezzi.reduce((a, p) => a + p.length, 0), u = new Uint8Array(44 + n), d = new DataView(u.buffer), w = (o, t) => { for (let i = 0; i < t.length; i++) u[o + i] = t.charCodeAt(i); };
+  w(0, 'RIFF'); d.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, 16000, true); d.setUint32(28, 32000, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n, true);
+  let o = 44; for (const p of pezzi) { u.set(p, o); o += p.length; } return u;
+}
+
+// ---------- voce in diretta ----------
+let live = null, aprendo = null, turno = null, riposo = 0, falliti = 0, vocePronta = false;
+const modo = () => localStorage.getItem(CHIAVE_MODO) === 'semplice' || falliti >= 2 ? 'semplice' : 'live';
+function chiudiLive() { clearTimeout(riposo); const l = live; live = null; if (l) { l.onclose = l.onmessage = l.onerror = null; l.close(); } if (accesso) linea(null, 'A riposo'); }
+function riposa() { clearTimeout(riposo); riposo = setTimeout(() => { if (stato === 'pronto' || stato === 'errore') chiudiLive(); else riposa(); }, RIPOSO_MS); }
+function apriLive() {
+  if (live && live.readyState === 1) return Promise.resolve(live);
+  if (aprendo) return aprendo;
+  linea(null, 'Mi collego…');
+  aprendo = (async () => {
+    const g = await server('live');
+    return await new Promise((ok, no) => {
+      const w = new WebSocket(g.indirizzo + '?access_token=' + encodeURIComponent(g.gettone)); w.binaryType = 'arraybuffer';
+      const scade = setTimeout(() => { w.onclose = null; w.close(); no(new Error('rete')); }, 12000);
+      w.onopen = () => w.send(JSON.stringify({ setup: g.setup }));
+      w.onclose = () => { clearTimeout(scade); no(new Error('rete')); if (live === w) { live = null; linea(null, 'A riposo'); if (turno && turno.modo === 'live' && turno.rilasciato) ripiega(turno); } };
+      w.onmessage = m => {
+        const j = JSON.parse(typeof m.data === 'string' ? m.data : new TextDecoder().decode(m.data));
+        if (j.setupComplete) { clearTimeout(scade); live = w; linea(true, 'Voce in diretta'); ok(w); return; }
+        if (j.goAway) { w.vecchio = true; return; } // finisce la risposta, poi si ricollega ricordando il discorso
+        if (j.serverContent) arriva(j.serverContent);
+      };
+    });
+  })().finally(() => { aprendo = null; });
+  aprendo.catch(() => {});
+  return aprendo;
+}
+function arriva(s) {
+  const t = turno; if (!t || t.modo !== 'live' || !t.rilasciato) return; // resti della risposta interrotta
+  if (s.inputTranscription && s.inputTranscription.text) { t.domanda += s.inputTranscription.text; $('tua').textContent = t.domanda.trim(); }
+  if (s.outputTranscription && s.outputTranscription.text) { t.risposta += s.outputTranscription.text; scrivi(t.risposta); }
+  for (const p of (s.modelTurn && s.modelTurn.parts) || []) if (p.inlineData) {
+    if (!t.suono) { t.suono = true; clearTimeout(t.attesa); mostra('parlo'); falliti = 0; }
+    Audio2.suona(daB64(p.inlineData.data), Number((/rate=(\d+)/.exec(p.inlineData.mimeType) || [])[1]) || 24000);
+  }
+  if (s.turnComplete && (t.suono || t.risposta)) {
+    clearTimeout(t.attesa); turno = null; const id = t.id;
+    server('salva', { domanda: t.domanda.trim(), risposta: t.risposta.trim() }).catch(() => {});
+    setTimeout(() => { if (numero === id && stato !== 'errore') mostra('pronto'); if (live && live.vecchio && !turno) chiudiLive(); }, Audio2.resta() * 1000 + 150);
+    riposa();
+  }
+}
+const manda = (w, o) => w.send(JSON.stringify({ realtimeInput: o }));
+const invia = (w, p) => manda(w, { audio: { data: b64(p), mimeType: 'audio/pcm;rate=16000' } });
+
+// ---------- strada semplice ----------
+function ripiega(t) { if (turno !== t) return; clearTimeout(t.attesa); falliti++; if (live) chiudiLive(); Audio2.zitto(); semplice(t); }
+async function semplice(t) {
+  t.modo = 'semplice'; mostra('penso'); linea(true, 'Voce semplice');
+  try {
+    const r = await server('semplice', { audio: b64(wav(t.pezzi)), mime: 'audio/wav' }, 60000);
+    if (turno !== t) return; turno = null;
+    $('tua').textContent = r.domanda; mostra('parlo', r.risposta); await leggi(r.risposta, t.id);
+    if (numero === t.id) mostra('pronto');
+  } catch (e) { if (turno === t) { turno = null; sbaglio(e); } }
+}
+function leggi(testo, id) {
+  return new Promise(ok => {
+    if (!window.speechSynthesis) return ok();
+    const u = new SpeechSynthesisUtterance(testo); u.lang = 'it-IT';
+    const v = speechSynthesis.getVoices().filter(x => /^it/i.test(x.lang)); if (v.length) u.voice = v.find(x => /google|natural|neural/i.test(x.name)) || v[0];
+    const fine = () => { clearTimeout(z); if (numero === id) vocePronta = false; ok(); }, z = setTimeout(fine, 3000 + testo.length * 110);
+    u.onend = u.onerror = fine; vocePronta = true; speechSynthesis.speak(u);
+  });
+}
+
+// ---------- tasto: tieni premuto ----------
+let numero = 0, giu = false;
+async function premi() {
+  if (giu || !accesso) { if (!accesso) $('attiva').showModal(); return; }
+  giu = true; $('parla').classList.add('giu'); $('etichetta').textContent = 'Rilascia per inviare';
+  if (turno) clearTimeout(turno.attesa);
+  Audio2.zitto(); vocePronta = false; clearTimeout(riposo);
+  const t = turno = { id: ++numero, modo: modo(), pezzi: [], mandati: 0, inizio: Date.now(), domanda: '', risposta: '', rilasciato: false, suono: false, w: null };
+  t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
+  mostra('ascolto', ''); $('tua').textContent = '';
+  if (navigator.vibrate) navigator.vibrate(12);
+  if (live && live.vecchio) chiudiLive();
+  if (t.modo === 'live') t.collegato = apriLive().then(w => { if (turno !== t) return; t.w = w; manda(w, { activityStart: {} }); svuota(t); }, e => { t.errore = e; });
+  t.microfono = Audio2.ascolta(p => { t.pezzi.push(p); if (t.w) svuota(t); });
+  try { await t.microfono; if (!giu && turno !== t) Audio2.smetti(); } catch (e) { if (turno === t) { turno = null; molla(); clearTimeout(t.limite); sbaglio(e); } }
+}
+function svuota(t) { while (t.mandati < t.pezzi.length) invia(t.w, t.pezzi[t.mandati++]); }
+function molla() { giu = false; $('parla').classList.remove('giu'); $('etichetta').textContent = 'Tieni premuto'; }
+async function rilascia() {
+  if (!giu) return; molla();
+  const t = turno; if (!t) return; clearTimeout(t.limite);
+  const breve = Date.now() - t.inizio < MINIMO_MS;
+  if (!breve) mostra('penso');
+  try { await t.microfono; } catch { return; }
+  await Audio2.smetti();
+  if (turno !== t) return;
+  if (breve || t.pezzi.length < 3) { if (t.w) { chiudiLive(); } turno = null; return mostra('pronto', 'Tieni premuto il tasto mentre parli, poi rilascia.'); }
+  if (t.modo !== 'live') return semplice(t);
+  await t.collegato;
+  if (turno !== t) return;
+  if (!t.w || t.w.readyState !== 1) { if (t.errore && /^(codice|troppe)$/.test(t.errore.message)) { turno = null; return sbaglio(t.errore); } return ripiega(t); }
+  svuota(t); t.rilasciato = true; manda(t.w, { activityEnd: {} });
+  t.attesa = setTimeout(() => ripiega(t), 9000);
+}
+const tasto = $('parla');
+tasto.addEventListener('pointerdown', e => { if (e.button) return; e.preventDefault(); try { tasto.setPointerCapture(e.pointerId); } catch {} premi(); });
+for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) tasto.addEventListener(n, () => rilascia());
+tasto.addEventListener('contextmenu', e => e.preventDefault());
+tasto.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); premi(); } });
+tasto.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); rilascia(); } });
+// app non piu' davanti: microfono spento, niente voce, collegamento chiuso
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  if (turno) { clearTimeout(turno.attesa); clearTimeout(turno.limite); turno = null; }
+  numero++; molla(); Audio2.smetti(); Audio2.zitto(); chiudiLive(); if (accesso) mostra('pronto');
+});
+
+// ---------- informazioni ----------
+async function leggiStato() {
+  const s = await server('stato');
+  $('i-riassunto').textContent = s.riassunto_il || 'non ancora arrivati'; $('i-live').textContent = s.oggi.live; $('i-semplici').textContent = s.oggi.semplici; $('i-scambi').textContent = s.scambi; return s;
+}
+$('versione').textContent = VERSIONE;
+let sicuro = 0;
+function tastoDimentica(t) { clearTimeout(sicuro); sicuro = 0; $('dimentica').textContent = t || 'Dimentica il discorso'; }
+$('apri-info').onclick = () => { if (!accesso) return $('attiva').showModal(); tastoDimentica(); $('info').showModal(); leggiStato().catch(() => { $('i-riassunto').textContent = 'non leggibili ora'; }); };
+$('chiudi-info').onclick = () => $('info').close();
+$('dimentica').onclick = async () => {
+  if (!sicuro) { tastoDimentica('Tocca ancora per confermare'); sicuro = setTimeout(tastoDimentica, 4000); return; }
+  tastoDimentica('Un attimo…'); try { await server('dimentica'); chiudiLive(); $('i-scambi').textContent = '0'; tastoDimentica('Fatto: discorso dimenticato'); } catch { tastoDimentica('Non riuscito: riprova'); }
+};
+for (const r of document.getElementsByName('modo')) { r.checked = r.value === (localStorage.getItem(CHIAVE_MODO) || 'auto'); r.onchange = () => { localStorage.setItem(CHIAVE_MODO, r.value); falliti = 0; chiudiLive(); }; }
+$('attiva').addEventListener('cancel', e => e.preventDefault());
+$('usa-link').onclick = () => {
+  const n = leggiLink($('link').value); $('link').value = '';
+  if (!n) { $('attiva-errore').textContent = 'Questo collegamento non è quello giusto.'; return; }
+  accesso = n; localStorage.setItem(CHIAVE_ACCESSO, JSON.stringify(n)); $('attiva').close(); avvia();
+};
+async function avvia() {
+  if (!accesso) { mostra('spento', ''); $('attiva').showModal(); return; }
+  mostra('pronto'); linea(null, 'Controllo…');
+  try { await leggiStato(); linea(true, 'Collegato'); } catch (e) { sbaglio(e); }
+}
+avvia();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
