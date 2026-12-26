@@ -1,5 +1,5 @@
 'use strict';
-/* Microfono e altoparlante. Il microfono e' acceso solo a tasto premuto: al rilascio la traccia viene spenta. */
+/* Microfono e altoparlante. Il microfono e' acceso solo tra il primo e il secondo tocco (o fino a un silenzio lungo): poi la traccia viene spenta. */
 const Audio2 = (() => {
   let ctx, flusso, nodo, sorgente, suPezzo = null, uscita, analisi, fine = 0, attivi = new Set(), livMic = 0, svuotato = null;
   async function sveglia() {
