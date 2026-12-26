@@ -1,0 +1,34 @@
+/* Nero e azzurro: eccezione voluta da Otto allo stile comune (COSTITUZIONE.md) */
+:root{--az:#38b6ff;--az2:#9bdcff;--tx:#eaf6ff;--mu:#7f9bb0;--linea:#17324a;--pan:#07121c;--ko:#ff7a7a}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:#000;color:var(--tx);font:16px/1.4 system-ui,"Segoe UI",Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden;
+ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+header{display:flex;align-items:center;gap:8px;padding:12px 16px;color:var(--mu);font-size:14px}
+.punto{width:8px;height:8px;border-radius:50%;background:#35506a}
+.punto.ok{background:var(--az)}.punto.ko{background:var(--ko)}
+.tondo{margin-left:auto;width:48px;height:48px;border:1px solid var(--linea);border-radius:50%;background:none;padding:12px}
+svg{fill:none;stroke:var(--az2);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;display:block}
+main{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;text-align:center;padding:0 20px}
+#figura{flex:1 1 auto;min-height:120px;width:100%;max-width:460px}
+#stato{color:var(--az);font-weight:700;font-size:20px}
+#tua{color:var(--mu);font-size:14px;min-height:20px;margin-top:4px;max-width:36em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}
+#testo{font-size:18px;height:5.6em;margin-top:6px;max-width:30em;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start}
+footer{display:flex;justify-content:center;padding:8px 20px 28px}
+#parla{touch-action:none;width:min(100%,340px);min-height:84px;border-radius:42px;border:2px solid var(--az);background:#04263d;color:var(--tx);font:inherit;font-size:19px;font-weight:700;line-height:1;display:flex;align-items:center;justify-content:center;gap:12px;-webkit-touch-callout:none}
+#parla svg{width:30px;height:30px}
+#parla.giu{background:var(--az);color:#00131f}#parla.giu svg{stroke:#00131f}
+#parla:disabled{opacity:.45}
+button:focus-visible,input:focus-visible{outline:3px solid var(--az2);outline-offset:3px}
+dialog{margin:auto;width:min(92vw,420px);max-height:90dvh;overflow:auto;background:var(--pan);color:var(--tx);border:1px solid var(--linea);border-radius:18px;padding:20px}
+dialog::backdrop{background:#000c}
+h2{font-size:20px;margin-bottom:12px}h2 small,label small{color:var(--mu);font-weight:400;font-size:13px}
+dl{display:grid;grid-template-columns:1fr auto;gap:10px 12px;font-size:15px}dt{color:var(--mu)}dd{text-align:right;font-variant-numeric:tabular-nums}
+fieldset{border:1px solid var(--linea);border-radius:12px;padding:6px 14px;margin:16px 0}legend{color:var(--mu);font-size:14px;padding:0 6px}
+label{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-height:48px;padding-top:10px}label small{flex-basis:100%;margin:-6px 0 10px 30px}
+input[type=radio]{accent-color:var(--az);width:20px;height:20px}
+.riga{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--linea);background:none;color:var(--tx);font:inherit;font-weight:600;margin-top:10px}
+.riga.forte{background:var(--az);color:#00131f;border-color:var(--az)}
+#link{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--linea);background:#000;color:var(--tx);font-size:16px;padding:0 12px;margin-top:14px;user-select:text;-webkit-user-select:text}
+#attiva-errore{color:var(--ko);min-height:22px;margin-top:6px}
+@media (orientation:landscape) and (max-height:560px){body{display:grid;grid-template:auto 1fr/1fr minmax(220px,34%)}header{grid-column:1/3}footer{align-items:center}#testo{height:4.2em;font-size:16px}}
