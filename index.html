@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com wss://generativelanguage.googleapis.com; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<title>Assistente</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icona-192.png">
+<link rel="apple-touch-icon" href="icona-192.png">
+<link rel="stylesheet" href="stile.css">
+</head>
+<body>
+<header>
+  <span id="punto" class="punto" aria-hidden="true"></span><span id="collegamento">Non collegato</span>
+  <button id="apri-info" class="tondo" aria-label="Informazioni e impostazioni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg></button>
+</header>
+<main>
+  <canvas id="figura" aria-hidden="true"></canvas>
+  <p id="stato" role="status">Pronto</p>
+  <p id="tua"></p>
+  <p id="testo" aria-live="polite">Tieni premuto il tasto e chiedimi a che punto è un progetto.</p>
+</main>
+<footer>
+  <button id="parla" aria-label="Tieni premuto per parlare"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="etichetta">Tieni premuto</span></button>
+</footer>
+<dialog id="info">
+  <h2>Assistente <small id="versione"></small></h2>
+  <dl>
+    <dt>Dati dei progetti</dt><dd id="i-riassunto">non letti</dd>
+    <dt>Collegamenti voce di oggi</dt><dd id="i-live">0</dd>
+    <dt>Risposte con la strada semplice</dt><dd id="i-semplici">0</dd>
+    <dt>Scambi che ricordo</dt><dd id="i-scambi">0</dd>
+  </dl>
+  <fieldset>
+    <legend>Voce</legend>
+    <label><input type="radio" name="modo" value="auto" checked> In diretta <small>se non regge passa da sola alla semplice</small></label>
+    <label><input type="radio" name="modo" value="semplice"> Semplice <small>legge la voce del telefono</small></label>
+  </fieldset>
+  <button id="dimentica" class="riga">Dimentica il discorso</button>
+  <button id="chiudi-info" class="riga forte">Chiudi</button>
+</dialog>
+<dialog id="attiva">
+  <h2>Collega questo telefono</h2>
+  <p>Inquadra il codice QR che vedi sul Lenovo, nella pagina «Assistente». In alternativa incolla qui il collegamento.</p>
+  <input id="link" type="password" autocomplete="off" aria-label="Collegamento copiato dal Lenovo" placeholder="Collegamento">
+  <p id="attiva-errore" role="alert"></p>
+  <button id="usa-link" class="riga forte">Collega</button>
+</dialog>
+<script src="audio.js"></script>
+<script src="figura.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
