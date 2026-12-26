@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE = '0.1.1';
+const VERSIONE = '0.2.0';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 350, RIPOSO_MS = 120000;
@@ -65,6 +65,7 @@ function apriLive() {
         const j = JSON.parse(typeof m.data === 'string' ? m.data : new TextDecoder().decode(m.data));
         if (j.setupComplete) { clearTimeout(scade); live = w; linea(true, 'Voce in diretta'); ok(w); return; }
         if (j.goAway) { w.vecchio = true; return; } // finisce la risposta, poi si ricollega ricordando il discorso
+        if (j.toolCall) strumenti(w, j.toolCall);
         if (j.serverContent) arriva(j.serverContent);
       };
     });
@@ -80,24 +81,44 @@ function arriva(s) {
     if (!t.suono) { t.suono = true; clearTimeout(t.attesa); mostra('parlo'); falliti = 0; }
     Audio2.suona(daB64(p.inlineData.data), Number((/rate=(\d+)/.exec(p.inlineData.mimeType) || [])[1]) || 24000);
   }
-  if (s.turnComplete && (t.suono || t.risposta)) {
+  if (s.turnComplete && !t.inCorso && (t.suono || t.risposta)) {
     clearTimeout(t.attesa); turno = null; const id = t.id;
     server('salva', { domanda: t.domanda.trim(), risposta: t.risposta.trim() }).catch(() => {});
     setTimeout(() => { if (numero === id && stato !== 'errore') mostra('pronto'); if (live && live.vecchio && !turno) chiudiLive(); }, Audio2.resta() * 1000 + 150);
     riposa();
   }
 }
+// Gemini chiede di salvare una nota: la salva il server, poi Gemini conferma a voce solo l'esito vero
+async function strumenti(w, c) {
+  const t = turno; if (!t || t.modo !== 'live' || !t.rilasciato) return;
+  clearTimeout(t.attesa); t.inCorso = true;
+  const risposte = [];
+  for (const f of c.functionCalls || []) {
+    let esito = { salvata: false, motivo: 'funzione sconosciuta' };
+    if (f.name === 'salva_nota') try { await server('nota', { testo: f.args && f.args.testo, tipo: f.args && f.args.tipo }); esito = { salvata: true }; t.notata = true; linea(true, 'Nota salvata'); }
+      catch (e) { esito = { salvata: false, motivo: { segreto: 'contiene un segreto: non si possono tenere password, codici o numeri di conto', piene: 'troppe note: prima ne va tolta qualcuna' }[e.message] || 'errore di collegamento' }; }
+    risposte.push({ id: f.id, name: f.name, response: esito });
+  }
+  t.inCorso = false;
+  if (turno !== t || w.readyState !== 1) return;
+  w.send(JSON.stringify({ toolResponse: { functionResponses: risposte } }));
+  t.attesa = setTimeout(() => ripiega(t), 9000);
+}
 const manda = (w, o) => w.send(JSON.stringify({ realtimeInput: o }));
 const invia = (w, p) => manda(w, { audio: { data: b64(p), mimeType: 'audio/pcm;rate=16000' } });
 
 // ---------- strada semplice ----------
-function ripiega(t) { if (turno !== t) return; clearTimeout(t.attesa); falliti++; if (live) chiudiLive(); Audio2.zitto(); semplice(t); }
+function ripiega(t) {
+  if (turno !== t) return; clearTimeout(t.attesa); falliti++; if (live) chiudiLive(); Audio2.zitto();
+  if (t.notata) { turno = null; return mostra('pronto', 'Nota salvata.'); } // gia' salvata: non ripete la richiesta
+  semplice(t);
+}
 async function semplice(t) {
   t.modo = 'semplice'; mostra('penso'); linea(true, 'Voce semplice');
   try {
     const r = await server('semplice', { audio: b64(wav(t.pezzi)), mime: 'audio/wav' }, 60000);
     if (turno !== t) return; turno = null;
-    $('tua').textContent = r.domanda; mostra('parlo', r.risposta); await leggi(r.risposta, t.id);
+    $('tua').textContent = r.domanda; if (r.nota) linea(true, 'Nota salvata'); mostra('parlo', r.risposta); await leggi(r.risposta, t.id);
     if (numero === t.id) mostra('pronto');
   } catch (e) { if (turno === t) { turno = null; sbaglio(e); } }
 }
@@ -167,6 +188,23 @@ $('versione').textContent = VERSIONE;
 let sicuro = 0;
 function tastoDimentica(t) { clearTimeout(sicuro); sicuro = 0; $('dimentica').textContent = t || 'Dimentica il discorso'; }
 $('apri-info').onclick = () => { if (!accesso) return $('attiva').showModal(); tastoDimentica(); $('info').showModal(); leggiStato().catch(() => { $('i-riassunto').textContent = 'non leggibili ora'; }); };
+async function leggiNote() {
+  const v = $('elenco-note'); v.textContent = 'Un attimo…';
+  try {
+    const { note } = await server('note'); v.textContent = note.length ? '' : 'Ancora nessuna. Tieni premuto e di\': «Segna che…»';
+    for (const n of note) {
+      const r = document.createElement('div'), d = document.createElement('div'), p = document.createElement('p'), s = document.createElement('small'), b = document.createElement('button');
+      r.className = 'nota'; p.textContent = n.testo; s.textContent = `${n.tipo} · ${n.il}`; b.textContent = 'Togli'; let z = 0;
+      b.onclick = async () => {
+        if (!z) { b.textContent = 'Sicuro?'; z = setTimeout(() => { z = 0; b.textContent = 'Togli'; }, 4000); return; }
+        clearTimeout(z); b.disabled = true; try { await server('togli_nota', { id: n.id }); chiudiLive(); leggiNote(); } catch { z = 0; b.disabled = false; b.textContent = 'Riprova'; }
+      };
+      d.append(p, s); r.append(d, b); v.append(r);
+    }
+  } catch { v.textContent = 'Non riesco a leggerle ora. Riprova.'; }
+}
+$('apri-note').onclick = () => { $('info').close(); $('note').showModal(); leggiNote(); };
+$('chiudi-note').onclick = () => $('note').close();
 $('chiudi-info').onclick = () => $('info').close();
 $('dimentica').onclick = async () => {
   if (!sicuro) { tastoDimentica('Tocca ancora per confermare'); sicuro = setTimeout(tastoDimentica, 4000); return; }
