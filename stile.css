@@ -15,7 +15,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;t
 #tua{color:var(--mu);font-size:14px;min-height:20px;margin-top:4px;max-width:36em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}
 #testo{font-size:18px;height:5.6em;margin-top:6px;max-width:30em;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start}
 footer{display:flex;justify-content:center;padding:8px 20px 28px}
-#parla{touch-action:none;width:min(100%,340px);min-height:84px;border-radius:42px;border:2px solid var(--az);background:#04263d;color:var(--tx);font:inherit;font-size:19px;font-weight:700;line-height:1;display:flex;align-items:center;justify-content:center;gap:12px;-webkit-touch-callout:none}
+#parla{touch-action:manipulation;width:min(100%,340px);min-height:84px;border-radius:42px;border:2px solid var(--az);background:#04263d;color:var(--tx);font:inherit;font-size:19px;font-weight:700;line-height:1;display:flex;align-items:center;justify-content:center;gap:12px;-webkit-touch-callout:none}
 #parla svg{width:30px;height:30px}
 #parla.giu{background:var(--az);color:#00131f}#parla.giu svg{stroke:#00131f}
 #parla:disabled{opacity:.45}
