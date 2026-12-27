@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE = '0.2.0';
+const VERSIONE = '0.3.0';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
@@ -37,6 +37,7 @@ const ERRORI = { codice: 'Il codice non è più valido: ricollega il telefono da
 function sbaglio(e) {
   const m = /NotAllowed|NotFound|NotReadable/.test(e && e.name) ? 'microfono' : ERRORI[e && e.message] ? e.message : 'rete';
   if (m === 'codice') { accesso = null; localStorage.removeItem(CHIAVE_ACCESSO); }
+  if (m === 'microfono' || m === 'gemini' || m === 'audio') segnala('errore ' + m);
   mostra('errore', ERRORI[m]); linea(false, 'Non collegato');
   if (!accesso) $('attiva').showModal();
 }
@@ -60,7 +61,7 @@ function apriLive() {
   if (aprendo) return aprendo;
   linea(null, 'Mi collego…');
   aprendo = (async () => {
-    const g = await server('live', { riserva: falliti > 0 });
+    const g = await server('live', { riserva: falliti > 0, v: 3 });
     return await new Promise((ok, no) => {
       const w = new WebSocket(g.indirizzo + '?access_token=' + encodeURIComponent(g.gettone)); w.binaryType = 'arraybuffer';
       const scade = setTimeout(() => { w.onclose = null; w.close(); no(new Error('rete')); }, 12000);
@@ -70,6 +71,7 @@ function apriLive() {
         const j = JSON.parse(typeof m.data === 'string' ? m.data : new TextDecoder().decode(m.data));
         if (j.setupComplete) { clearTimeout(scade); live = w; w.nato = Date.now(); linea(true, 'Voce in diretta'); ok(w); return; }
         if (j.goAway) { w.vecchio = true; return; } // finisce la risposta, poi si ricollega ricordando il discorso
+        if (j.usageMetadata && turno) consumo(turno.uso, j.usageMetadata);
         if (j.toolCall) strumenti(w, j.toolCall);
         if (j.serverContent) arriva(j.serverContent);
       };
@@ -83,39 +85,51 @@ function arriva(s) {
   if (s.inputTranscription && s.inputTranscription.text) { t.domanda += s.inputTranscription.text; $('tua').textContent = t.domanda.trim(); }
   if (s.outputTranscription && s.outputTranscription.text) { t.risposta += s.outputTranscription.text; scrivi(t.risposta); }
   for (const p of (s.modelTurn && s.modelTurn.parts) || []) if (p.inlineData) {
-    if (!t.suono) { t.suono = true; clearTimeout(t.attesa); mostra('parlo'); falliti = 0; }
-    Audio2.suona(daB64(p.inlineData.data), Number((/rate=(\d+)/.exec(p.inlineData.mimeType) || [])[1]) || 24000);
+    clearTimeout(t.attesa); if (!t.suono) { t.suono = true; mostra('parlo'); falliti = 0; }
+    const suono = daB64(p.inlineData.data), rate = Number((/rate=(\d+)/.exec(p.inlineData.mimeType) || [])[1]) || 24000;
+    t.uso.sr += suono.length / 2 / rate; Audio2.suona(suono, rate);
   }
   if (s.turnComplete && !t.inCorso && (t.suono || t.risposta)) {
     clearTimeout(t.attesa); turno = null; const id = t.id;
-    server('salva', { domanda: t.domanda.trim(), risposta: t.risposta.trim() }).catch(() => {});
+    server('salva', { domanda: t.domanda.trim(), risposta: t.risposta.trim(), uso: usoDi(t) }).catch(() => {});
     setTimeout(() => { if (numero === id && stato !== 'errore') mostra('pronto'); if (live && live.vecchio && !turno) chiudiLive(); }, Audio2.resta() * 1000 + 150);
     riposa();
   }
 }
-// Gemini chiede di salvare una nota: la salva il server, poi Gemini conferma a voce solo l'esito vero
+// Gemini chiede qualcosa (cercare nell'archivio, salvare una nota): lo fa il server, poi Gemini risponde con l'esito vero
 async function strumenti(w, c) {
   const t = turno; if (!t || t.modo !== 'live' || !t.rilasciato) return;
   clearTimeout(t.attesa); t.inCorso = true;
-  const risposte = [];
-  for (const f of c.functionCalls || []) {
-    let esito = { salvata: false, motivo: 'funzione sconosciuta' };
-    if (f.name === 'salva_nota') try { await server('nota', { testo: f.args && f.args.testo, tipo: f.args && f.args.tipo }); esito = { salvata: true }; t.notata = true; linea(true, 'Nota salvata'); }
-      catch (e) { esito = { salvata: false, motivo: { segreto: 'contiene un segreto: non si possono tenere password, codici o numeri di conto', piene: 'troppe note: prima ne va tolta qualcuna' }[e.message] || 'errore di collegamento' }; }
-    risposte.push({ id: f.id, name: f.name, response: esito });
-  }
-  t.inCorso = false;
+  if (!t.suono) linea(true, 'Cerco…');
+  const risposte = await Promise.all((c.functionCalls || []).map(async f => {
+    let esito = { errore: 'collegamento non riuscito: di\' che non ci sei riuscita' };
+    try { const r = await server('strumento', { nome: f.name, args: f.args || {}, turno: nascita + '-' + t.id, detto: t.domanda.trim().slice(-300) }); esito = r.esito; if (r.fatto) t.fatto = r.fatto; if (r.avviso) t.avviso = r.avviso; } catch {}
+    return { id: f.id, name: f.name, response: esito };
+  }));
+  t.inCorso = false; t.uso.c += risposte.length;
   if (turno !== t || w.readyState !== 1) return;
+  linea(true, t.avviso || 'Voce in diretta');
   w.send(JSON.stringify({ toolResponse: { functionResponses: risposte } }));
-  t.attesa = setTimeout(() => ripiega(t), 9000);
+  t.attesa = setTimeout(() => ripiega(t), 12000);
 }
+// Consumo di uno scambio: gettoni in entrata e uscita (testo, audio) e secondi di voce. Serve a stimare la spesa, niente contenuti
+const nascita = Math.random().toString(36).slice(2, 10);
+function consumo(u, m) {
+  const conta = (v, tipo) => (v || []).reduce((a, x) => a + ((x.modality === 'AUDIO') === tipo ? x.tokenCount || 0 : 0), 0);
+  u.it += m.promptTokensDetails ? conta(m.promptTokensDetails, false) : m.promptTokenCount || 0; u.ia += conta(m.promptTokensDetails, true);
+  u.ot += conta(m.responseTokensDetails, false) + (m.thoughtsTokenCount || 0); u.oa += m.responseTokensDetails ? conta(m.responseTokensDetails, true) : m.responseTokenCount || 0;
+}
+const usoDi = t => ({ ...t.uso, sd: t.pezzi.reduce((a, p) => a + p.length, 0) / 32000 });
+const segnala = (cosa, ms) => { if (accesso) server('evento', { cosa, ms }).catch(() => {}); };
 const manda = (w, o) => w.send(JSON.stringify({ realtimeInput: o }));
 const invia = (w, p) => manda(w, { audio: { data: b64(p), mimeType: 'audio/pcm;rate=16000' } });
 
 // ---------- strada semplice ----------
 function ripiega(t) {
   if (turno !== t) return; clearTimeout(t.attesa); falliti++; if (live) chiudiLive(); Audio2.zitto();
-  if (t.notata) { turno = null; return mostra('pronto', 'Nota salvata.'); } // gia' salvata: non ripete la richiesta
+  segnala('voce in diretta caduta', Date.now() - t.inizio);
+  if (t.fatto) { turno = null; return mostra('pronto', t.fatto); } // gia' fatto: non ripete la richiesta
+  if (t.suono) { turno = null; return mostra('pronto', 'La risposta si è interrotta. Chiedimelo di nuovo.'); }
   semplice(t);
 }
 async function semplice(t) {
@@ -143,8 +157,9 @@ async function premi() {
   if (giu || !accesso) { if (!accesso) $('attiva').showModal(); return; }
   giu = true; $('parla').classList.add('giu'); $('etichetta').textContent = 'Tocca per inviare';
   if (turno) clearTimeout(turno.attesa);
+  if (stato === 'parlo') segnala('risposta interrotta da otto', Math.round(Audio2.resta() * 1000));
   Audio2.zitto(); vocePronta = false; clearTimeout(riposo);
-  const t = turno = { id: ++numero, modo: modo(), pezzi: [], mandati: 0, inizio: Date.now(), domanda: '', risposta: '', rilasciato: false, suono: false, w: null };
+  const t = turno = { id: ++numero, modo: modo(), pezzi: [], mandati: 0, inizio: Date.now(), domanda: '', risposta: '', rilasciato: false, suono: false, w: null, uso: { it: 0, ia: 0, ot: 0, oa: 0, sr: 0, c: 0 } };
   t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
   mostra('ascolto', ''); $('tua').textContent = '';
   if (navigator.vibrate) navigator.vibrate(12);
