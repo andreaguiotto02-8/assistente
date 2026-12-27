@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE = '0.3.1';
+const VERSIONE = '0.3.2';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
@@ -262,5 +262,16 @@ async function avvia() {
   mostra('pronto'); linea(null, 'Controllo…');
   try { await leggiStato(); linea(true, 'Collegato'); } catch (e) { sbaglio(e); }
 }
-avvia();
+// Notifiche: Gilda non ne manda. Ma su Android 13+ aprire un'app installata da' il SUO permesso a tutto l'indirizzo del sito: senza, si spengono anche quelle della Centrale
+const CHIAVE_AVVISI = 'assistente-avvisi-dopo';
+function controllaAvvisi() {
+  if (!accesso || !('Notification' in window) || !matchMedia('(display-mode: standalone)').matches || Notification.permission === 'granted') return;
+  if (Date.now() < Number(localStorage.getItem(CHIAVE_AVVISI) || 0)) return;
+  if (Notification.permission === 'denied') { $('avvisi-testo').textContent = 'Le notifiche di Gilda sono spente e così si spengono anche quelle della Centrale. Accendile dal telefono: Impostazioni, App, Gilda, Notifiche.'; $('avvisi-si').hidden = true; $('avvisi-no').textContent = 'Ho capito'; }
+  $('avvisi').showModal();
+}
+const rimanda = g => localStorage.setItem(CHIAVE_AVVISI, Date.now() + g * 86400000);
+$('avvisi-si').onclick = async () => { try { if (await Notification.requestPermission() !== 'granted') rimanda(7); } catch {} $('avvisi').close(); };
+$('avvisi-no').onclick = () => { rimanda(7); $('avvisi').close(); };
+avvia().then(controllaAvvisi);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
