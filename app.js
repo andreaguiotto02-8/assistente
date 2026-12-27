@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE = '0.3.0';
+const VERSIONE = '0.3.1';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
@@ -90,6 +90,17 @@ function arriva(s) {
     t.uso.sr += suono.length / 2 / rate; Audio2.suona(suono, rate);
   }
   if (s.turnComplete && !t.inCorso && (t.suono || t.risposta)) {
+    if (!t.ripresa && tronca(t.risposta) && live && live.readyState === 1) { // Gemini a volte si ferma a meta' frase: le si chiede una volta di finirla
+      t.ripresa = true; clearTimeout(t.attesa); t.attesa = setTimeout(() => finita(t), 8000); segnala('risposta a meta, ripresa');
+      manda(live, { activityStart: {} }); manda(live, { text: CONTINUA }); manda(live, { activityEnd: {} }); return;
+    }
+    finita(t);
+  }
+}
+const CONTINUA = 'La tua ultima frase si è fermata a metà. Riprendi esattamente dal punto in cui si è interrotta e finisci la risposta, senza ripetere e senza scusarti.';
+const tronca = r => { r = r.trim(); return r.length > 15 && !/[.!?…][»")\]]*$/.test(r); };
+function finita(t) {
+  if (turno === t) {
     clearTimeout(t.attesa); turno = null; const id = t.id;
     server('salva', { domanda: t.domanda.trim(), risposta: t.risposta.trim(), uso: usoDi(t) }).catch(() => {});
     setTimeout(() => { if (numero === id && stato !== 'errore') mostra('pronto'); if (live && live.vecchio && !turno) chiudiLive(); }, Audio2.resta() * 1000 + 150);
