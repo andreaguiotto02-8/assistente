@@ -1,8 +1,9 @@
 'use strict';
-const VERSIONE = '0.4.0';
-const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo';
+const VERSIONE = '0.5.0';
+const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo', CHIAVE_MANI = 'assistente-mani';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
+const PAUSA_MS = 1500, NESSUNO_MS = 25000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda, attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
 
 // ---------- accesso (arriva dal QR del Lenovo: #s=server&c=codice) ----------
 function leggiLink(t) {
@@ -36,7 +37,7 @@ Figura.livello(s => s === 'ascolto' ? Audio2.livelloMic() : s === 'parlo' ? (voc
 const ERRORI = { codice: 'Il codice non è più valido: ricollega il telefono dal Lenovo.', troppe: 'Per oggi ho finito le richieste gratuite. Riparto domani alle 9.', gemini: 'Gemini non risponde. Riprova tra un minuto.', microfono: 'Non posso usare il microfono: dammi il permesso nelle impostazioni del sito.', rete: 'Non riesco a collegarmi. Controlla internet e riprova.', audio: 'Non ho sentito bene. Riprova.' };
 function sbaglio(e) {
   const m = /NotAllowed|NotFound|NotReadable/.test(e && e.name) ? 'microfono' : ERRORI[e && e.message] ? e.message : 'rete';
-  if (m === 'codice') { accesso = null; localStorage.removeItem(CHIAVE_ACCESSO); }
+  libero = false; if (m === 'codice') { accesso = null; localStorage.removeItem(CHIAVE_ACCESSO); }
   if (m === 'microfono' || m === 'gemini' || m === 'audio') segnala('errore ' + m);
   mostra('errore', ERRORI[m]); linea(false, 'Non collegato');
   if (!accesso) $('attiva').showModal();
@@ -103,7 +104,7 @@ function finita(t) {
   if (turno === t) {
     clearTimeout(t.attesa); turno = null; const id = t.id;
     server('salva', { domanda: t.domanda.trim(), risposta: t.risposta.trim(), uso: usoDi(t) }).catch(() => {});
-    setTimeout(() => { if (numero === id && stato !== 'errore') mostra('pronto'); if (live && live.vecchio && !turno) chiudiLive(); }, Audio2.resta() * 1000 + 150);
+    setTimeout(() => { if (numero === id && stato !== 'errore') { mostra('pronto'); riascolta(id); } if (live && live.vecchio && !turno) chiudiLive(); }, Audio2.resta() * 1000 + 150);
     riposa();
   }
 }
@@ -113,7 +114,7 @@ async function strumenti(w, c) {
   clearTimeout(t.attesa); t.inCorso = true;
   if (!t.suono) linea(true, 'Cerco…');
   const risposte = await Promise.all((c.functionCalls || []).map(async f => {
-    let esito = { errore: 'collegamento non riuscito: di\' che non ci sei riuscita' };
+    let esito = { errore: 'collegamento non riuscito: di\' che non ci sei riuscito' };
     try { const r = await server('strumento', { nome: f.name, args: f.args || {}, turno: nascita + '-' + t.id, detto: t.domanda.trim().slice(-300) }); esito = r.esito; if (r.fatto) t.fatto = r.fatto; if (r.avviso) t.avviso = r.avviso; } catch {}
     return { id: f.id, name: f.name, response: esito };
   }));
@@ -139,8 +140,8 @@ const invia = (w, p) => manda(w, { audio: { data: b64(p), mimeType: 'audio/pcm;r
 function ripiega(t) {
   if (turno !== t) return; clearTimeout(t.attesa); falliti++; if (live) chiudiLive(); Audio2.zitto();
   segnala('voce in diretta caduta', Date.now() - t.inizio);
-  if (t.fatto) { turno = null; return mostra('pronto', t.fatto); } // gia' fatto: non ripete la richiesta
-  if (t.suono) { turno = null; return mostra('pronto', 'La risposta si è interrotta. Chiedimelo di nuovo.'); }
+  if (t.fatto) { turno = null; mostra('pronto', t.fatto); return riascolta(t.id); } // gia' fatto: non ripete la richiesta
+  if (t.suono) { turno = null; mostra('pronto', 'La risposta si è interrotta. Chiedimelo di nuovo.'); return riascolta(t.id); }
   semplice(t);
 }
 async function semplice(t) {
@@ -149,7 +150,7 @@ async function semplice(t) {
     const r = await server('semplice', { audio: b64(wav(t.pezzi)), mime: 'audio/wav' }, 60000);
     if (turno !== t) return; turno = null;
     $('tua').textContent = r.domanda; if (r.nota) linea(true, 'Nota salvata'); mostra('parlo', r.risposta); await leggi(r.risposta, t.id);
-    if (numero === t.id) mostra('pronto');
+    if (numero === t.id) { mostra('pronto'); riascolta(t.id); }
   } catch (e) { if (turno === t) { turno = null; sbaglio(e); } }
 }
 function leggi(testo, id) {
@@ -164,19 +165,32 @@ function leggi(testo, id) {
 
 // ---------- tasto: un tocco accende il microfono, un altro lo spegne e manda ----------
 let numero = 0, giu = false;
+// Mani libere (Otto, 28/12): aperta l'app si parla, il silenzio manda, dopo la risposta il microfono si riapre. libero = conversazione in corso.
+let libero = false;
+const maniLibere = () => localStorage.getItem(CHIAVE_MANI) !== 'no';
+function riascolta(id) { if (libero && numero === id) setTimeout(() => { if (libero && numero === id && !turno && !giu && stato === 'pronto' && !document.hidden && !document.querySelector('dialog[open]')) premi(); }, ECO_MS); }
+function ferma(t) { libero = false; mostra('pronto', t); }
+// all'apertura: parte da sola se il microfono e' gia' permesso e il telefono lascia usare l'audio, altrimenti basta un tocco
+async function parti() {
+  if (!maniLibere() || !accesso || turno || giu || stato !== 'pronto' || document.hidden || document.querySelector('dialog[open]')) return;
+  const invito = () => { if (stato === 'pronto' && !turno) scrivi('Tocca una volta il tasto, poi parliamo senza toccare più niente.'); };
+  try { if ((await navigator.permissions.query({ name: 'microphone' })).state !== 'granted') return invito(); } catch { return invito(); }
+  if (!await Audio2.libera()) return invito();
+  if (!turno && !giu && stato === 'pronto' && !document.hidden && !document.querySelector('dialog[open]')) premi();
+}
 async function premi() {
   if (giu || !accesso) { if (!accesso) $('attiva').showModal(); return; }
-  giu = true; $('parla').classList.add('giu'); $('etichetta').textContent = 'Tocca per inviare';
+  giu = true; $('parla').classList.add('giu'); libero = maniLibere(); $('etichetta').textContent = libero ? 'Ti ascolto' : 'Tocca per inviare';
   if (turno) clearTimeout(turno.attesa);
   if (stato === 'parlo') segnala('risposta interrotta da otto', Math.round(Audio2.resta() * 1000));
   Audio2.zitto(); vocePronta = false; clearTimeout(riposo);
-  const t = turno = { id: ++numero, modo: modo(), pezzi: [], mandati: 0, inizio: Date.now(), domanda: '', risposta: '', rilasciato: false, suono: false, w: null, uso: { it: 0, ia: 0, ot: 0, oa: 0, sr: 0, c: 0 } };
-  t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
+  const t = turno = { id: ++numero, modo: modo(), pezzi: [], mandati: 0, inizio: Date.now(), domanda: '', risposta: '', rilasciato: false, suono: false, libero, parlato: 0, voce: 0, w: null, uso: { it: 0, ia: 0, ot: 0, oa: 0, sr: 0, c: 0 } };
+  if (!t.libero) t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
   mostra('ascolto', ''); $('tua').textContent = '';
   if (navigator.vibrate) navigator.vibrate(12);
   if (live && (live.vecchio || Date.now() - live.nato > FRESCO_MS)) chiudiLive(); // si ricollega con i dati di adesso, ricordando il discorso
-  if (t.modo === 'live') t.collegato = apriLive().then(w => { if (turno !== t) return; t.w = w; manda(w, { activityStart: {} }); svuota(t); }, e => { t.errore = e; });
-  t.microfono = Audio2.ascolta(p => { t.pezzi.push(p); if (t.w) svuota(t); silenzio(t); });
+  if (t.modo === 'live') t.collegato = apriLive().then(w => { if (turno !== t) return; t.w = w; svuota(t); }, e => { t.errore = e; });
+  t.microfono = Audio2.ascolta(p => { t.pezzi.push(p); silenzio(t); if (t.libero && t.parlato < VOCE_MIN && t.pezzi.length > 8) t.pezzi.shift(); if (t.w) svuota(t); }); // a mani libere il silenzio prima della voce si butta
   try { await t.microfono; if (!giu && turno !== t) Audio2.smetti(); } catch (e) { if (turno === t) { turno = null; molla(); clearTimeout(t.limite); sbaglio(e); } }
 }
 // Otto si e' dimenticato il secondo tocco: dopo un silenzio lungo il microfono si spegne da solo
@@ -184,10 +198,21 @@ function silenzio(t) {
   if (!giu || turno !== t) return;
   const l = Audio2.livelloMic(), ora = Date.now();
   t.fondo = t.fondo === undefined ? Math.min(l, 0.05) : l < t.fondo ? l : t.fondo + (l - t.fondo) * 0.01; // rumore della stanza
-  if (l > Math.max(0.1, Math.min(t.fondo * 2.5, 0.5))) t.voce = ora;
+  const parla = l > Math.max(0.1, Math.min(t.fondo * 2.5, 0.5));
+  if (parla) t.voce = ora;
+  if (t.libero) { // un colpo o un rumore breve non conta come voce
+    if (parla && ++t.parlato === VOCE_MIN) t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
+    if (t.parlato < VOCE_MIN) { if (!parla && t.parlato && ora - t.voce > 700) t.parlato = 0; if (ora - t.inizio > NESSUNO_MS) rilascia(true); }
+    else if (ora - t.voce > PAUSA_MS) rilascia();
+    return;
+  }
   if (t.voce ? ora - t.voce > SILENZIO_MS : ora - t.inizio > NIENTE_MS) rilascia(!t.voce);
 }
-function svuota(t) { if (turno !== t || t.w.readyState !== 1) return; while (t.mandati < t.pezzi.length) invia(t.w, t.pezzi[t.mandati++]); }
+function svuota(t) {
+  if (turno !== t || t.w.readyState !== 1 || t.libero && t.parlato < VOCE_MIN) return;
+  if (!t.aperto) { t.aperto = true; manda(t.w, { activityStart: {} }); }
+  while (t.mandati < t.pezzi.length) invia(t.w, t.pezzi[t.mandati++]);
+}
 function molla() { giu = false; $('parla').classList.remove('giu'); $('etichetta').textContent = 'Tocca e parla'; }
 async function rilascia(niente) {
   if (!giu) return; molla();
@@ -196,7 +221,7 @@ async function rilascia(niente) {
   try { await t.microfono; } catch { return; }
   await Audio2.smetti();
   if (turno !== t) return;
-  if (niente || t.pezzi.length < 3) { if (t.w) { chiudiLive(); } turno = null; return mostra('pronto', 'Non ho sentito niente. Tocca il tasto, parla e tocca di nuovo.'); }
+  if (niente || t.pezzi.length < 3) { if (t.w) { chiudiLive(); } turno = null; if (t.libero) return ferma('Sono in pausa. Tocca il tasto quando vuoi parlare.'); return mostra('pronto', 'Non ho sentito niente. Tocca il tasto, parla e tocca di nuovo.'); }
   if (t.modo !== 'live') return semplice(t);
   await t.collegato;
   if (turno !== t) return;
@@ -208,13 +233,14 @@ const tasto = $('parla');
 tasto.addEventListener('click', () => {
   if (!giu) return premi();
   if (turno && Date.now() - turno.inizio < MINIMO_MS) return; // doppio tocco per sbaglio
-  rilascia();
+  rilascia(turno && turno.libero && turno.parlato < VOCE_MIN); // a mani libere, senza aver parlato, il tocco mette in pausa
 });
 tasto.addEventListener('keydown', e => { if (e.repeat) e.preventDefault(); });
 tasto.addEventListener('contextmenu', e => e.preventDefault());
 // app non piu' davanti: microfono spento, niente voce, collegamento chiuso
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
+  if (!document.hidden) return void parti();
+  libero = false;
   if (turno) { clearTimeout(turno.attesa); clearTimeout(turno.limite); turno = null; }
   numero++; molla(); Audio2.smetti(); Audio2.zitto(); chiudiLive(); if (accesso) mostra('pronto');
 });
@@ -227,7 +253,7 @@ async function leggiStato() {
 $('versione').textContent = VERSIONE;
 let sicuro = 0;
 function tastoDimentica(t) { clearTimeout(sicuro); sicuro = 0; $('dimentica').textContent = t || 'Dimentica il discorso'; }
-$('apri-info').onclick = () => { if (!accesso) return $('attiva').showModal(); tastoDimentica(); $('info').showModal(); leggiStato().catch(() => { $('i-riassunto').textContent = 'non leggibili ora'; }); };
+$('apri-info').onclick = () => { if (!accesso) return $('attiva').showModal(); if (giu && turno && turno.libero) rilascia(true); tastoDimentica(); $('info').showModal(); leggiStato().catch(() => { $('i-riassunto').textContent = 'non leggibili ora'; }); };
 async function leggiNote() {
   const v = $('elenco-note'); v.textContent = 'Un attimo…';
   try {
@@ -251,11 +277,12 @@ $('dimentica').onclick = async () => {
   tastoDimentica('Un attimo…'); try { await server('dimentica'); chiudiLive(); $('i-scambi').textContent = '0'; tastoDimentica('Fatto: discorso dimenticato'); } catch { tastoDimentica('Non riuscito: riprova'); }
 };
 for (const r of document.getElementsByName('modo')) { r.checked = r.value === (localStorage.getItem(CHIAVE_MODO) || 'auto'); r.onchange = () => { localStorage.setItem(CHIAVE_MODO, r.value); falliti = 0; chiudiLive(); }; }
+$('mani').checked = maniLibere(); $('mani').onchange = () => { localStorage.setItem(CHIAVE_MANI, $('mani').checked ? 'si' : 'no'); libero = false; };
 $('attiva').addEventListener('cancel', e => e.preventDefault());
 $('usa-link').onclick = () => {
   const n = leggiLink($('link').value); $('link').value = '';
   if (!n) { $('attiva-errore').textContent = 'Questo collegamento non è quello giusto.'; return; }
-  accesso = n; localStorage.setItem(CHIAVE_ACCESSO, JSON.stringify(n)); $('attiva').close(); avvia();
+  accesso = n; localStorage.setItem(CHIAVE_ACCESSO, JSON.stringify(n)); $('attiva').close(); avvia().then(parti);
 };
 async function avvia() {
   if (!accesso) { mostra('spento', ''); $('attiva').showModal(); return; }
@@ -270,8 +297,9 @@ function controllaAvvisi() {
   if (Notification.permission === 'denied') { $('avvisi-testo').textContent = 'Le notifiche di Willy sono spente e così si spengono anche quelle della Centrale. Accendile dal telefono: Impostazioni, App, Willy (o Gilda, il vecchio nome), Notifiche.'; $('avvisi-si').hidden = true; $('avvisi-no').textContent = 'Ho capito'; }
   $('avvisi').showModal();
 }
+for (const d of ['avvisi', 'info', 'note']) $(d).addEventListener('close', () => setTimeout(parti, 300));
 const rimanda = g => localStorage.setItem(CHIAVE_AVVISI, Date.now() + g * 86400000);
 $('avvisi-si').onclick = async () => { try { if (await Notification.requestPermission() !== 'granted') rimanda(7); } catch {} $('avvisi').close(); };
 $('avvisi-no').onclick = () => { rimanda(7); $('avvisi').close(); };
-avvia().then(controllaAvvisi);
+avvia().then(controllaAvvisi).then(parti);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
