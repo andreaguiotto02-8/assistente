@@ -45,6 +45,12 @@
     <label><input type="radio" name="modo" value="auto" checked> In diretta <small>se non regge passa da sola alla semplice</small></label>
     <label><input type="radio" name="modo" value="semplice"> Semplice <small>legge la voce del telefono</small></label>
   </fieldset>
+  <fieldset id="ehi" hidden>
+    <legend>Chiamami per nome</legend>
+    <label><input type="checkbox" id="ehi-si"> «Ehi Willy» <small>a schermo acceso; l'ascolto del nome resta nel telefono</small></label>
+    <label>Mi attivo <select id="ehi-sente"><option value="alta">più facilmente</option><option value="normale">normale</option><option value="bassa">meno facilmente</option></select></label>
+    <p id="ehi-nota" hidden></p>
+  </fieldset>
   <button id="apri-tel" class="riga">Willy al posto di Google</button>
   <button id="apri-note" class="riga">Le mie note</button>
   <button id="dimentica" class="riga">Dimentica il discorso</button>
