@@ -1,7 +1,7 @@
 'use strict';
 /* Microfono e altoparlante. Il microfono e' acceso solo tra il primo e il secondo tocco (o fino a un silenzio); a mani libere si riapre dopo ogni risposta, mai mentre Willy parla: poi la traccia viene spenta. */
 const Audio2 = (() => {
-  let ctx, flusso, nodo, sorgente, suPezzo = null, uscita, analisi, fine = 0, attivi = new Set(), livMic = 0, svuotato = null;
+  let ctx, flusso, nodo, sorgente, suPezzo = null, uscita, analisi, fine = 0, attivi = new Set(), livMic = 0, svuotato = null, giro = 0;
   async function sveglia() {
     if (!ctx) {
       ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -14,15 +14,16 @@ const Audio2 = (() => {
   async function libera() { try { await Promise.race([sveglia(), new Promise(r => setTimeout(r, 1500))]); } catch {} return !!ctx && ctx.state === 'running'; }
   function spegni() { if (flusso) flusso.getTracks().forEach(t => t.stop()); if (sorgente) sorgente.disconnect(); if (nodo) { nodo.port.onmessage = null; nodo.disconnect(); } flusso = sorgente = nodo = null; livMic = 0; }
   async function ascolta(cb) {
-    await sveglia(); spegni();
+    const io = ++giro; await sveglia(); if (io !== giro) return; spegni();
     const f = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (io !== giro) return f.getTracks().forEach(t => t.stop()); // nel frattempo si e' riaperto: di microfoni ne resta uno solo
     flusso = f; suPezzo = cb;
     sorgente = ctx.createMediaStreamSource(f); nodo = new AudioWorkletNode(ctx, 'microfono', { numberOfOutputs: 0 });
     nodo.port.onmessage = m => { if (m.data === 'finito') { if (svuotato) svuotato(); return; } livMic = m.data.livello; if (suPezzo) suPezzo(new Uint8Array(m.data.pcm)); };
     sorgente.connect(nodo);
   }
   async function smetti() {
-    if (nodo) { const n = nodo; await Promise.race([new Promise(r => { svuotato = r; n.port.postMessage('fine'); }), new Promise(r => setTimeout(r, 250))]); svuotato = null; }
+    if (nodo) { const n = nodo; await Promise.race([new Promise(r => { svuotato = r; n.port.postMessage('fine'); }), new Promise(r => setTimeout(r, 250))]); if (nodo !== n) return; svuotato = null; } // riaperto mentre si chiudeva: il microfono nuovo resta acceso
     suPezzo = null; spegni();
   }
   function suona(byte, hz) {
