@@ -1,9 +1,9 @@
 'use strict';
-const VERSIONE = '0.5.3';
+const VERSIONE = '0.5.4';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo', CHIAVE_MANI = 'assistente-mani';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
-const PAUSA_MS = 1500, NESSUNO_MS = 15000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda, attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
+const PAUSA_MS = 1500, PAUSA_LUNGA_MS = 2500, DISCORSO = 40, NESSUNO_MS = 15000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda (piu' lungo se Otto parla gia' da 4 secondi: sta pensando, 29/12 lo interrompeva), attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
 
 // ---------- accesso (arriva dal QR del Lenovo: #s=server&c=codice) ----------
 function leggiLink(t) {
@@ -210,9 +210,10 @@ function silenzio(t) {
   const parla = l > Math.max(0.1, Math.min(t.fondo * 2.5, 0.5));
   if (parla) t.voce = ora;
   if (t.libero) { // un colpo o un rumore breve non conta come voce
-    if (parla && ++t.parlato === VOCE_MIN) t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
+    if (parla) t.parlato++;
+    if (parla && t.parlato === VOCE_MIN) t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
     if (t.parlato < VOCE_MIN) { if (!parla && t.parlato && ora - t.voce > 700) t.parlato = 0; if (ora - t.inizio > NESSUNO_MS) rilascia(true); }
-    else if (ora - t.voce > PAUSA_MS) rilascia();
+    else if (ora - t.voce > (t.parlato > DISCORSO ? PAUSA_LUNGA_MS : PAUSA_MS)) rilascia();
     return;
   }
   if (t.voce ? ora - t.voce > SILENZIO_MS : ora - t.inizio > NIENTE_MS) rilascia(!t.voce);
