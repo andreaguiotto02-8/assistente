@@ -1,5 +1,5 @@
 'use strict';
-const NOME = 'assistente-0.5.1';
+const NOME = 'assistente-0.5.2';
 const FILE = ['./', 'index.html', 'stile.css', 'audio.js', 'figura.js', 'app.js', 'microfono.js', 'manifest.webmanifest', 'icona-192.png', 'icona-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NOME).then(c => c.addAll(FILE.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 // Stesso indirizzo delle altre app: si cancellano SOLO le cache dell'Assistente
