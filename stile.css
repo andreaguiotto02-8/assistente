@@ -14,7 +14,9 @@ main{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;t
 #stato{color:var(--az);font-weight:700;font-size:20px}
 #tua{color:var(--mu);font-size:14px;min-height:20px;margin-top:4px;max-width:36em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}
 #testo{font-size:18px;height:5.6em;margin-top:6px;max-width:30em;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start}
-footer{display:flex;justify-content:center;padding:8px 20px 28px}
+footer{display:flex;flex-direction:column;align-items:center;gap:12px;padding:8px 20px 28px}
+#tel-fare{width:min(100%,340px);min-height:48px;border-radius:12px;border:1px solid var(--linea);background:none;color:var(--tx);font:inherit;font-weight:600}
+[hidden]{display:none!important}
 #parla{touch-action:manipulation;width:min(100%,340px);min-height:84px;border-radius:42px;border:2px solid var(--az);background:#04263d;color:var(--tx);font:inherit;font-size:19px;font-weight:700;line-height:1;display:flex;align-items:center;justify-content:center;gap:12px;-webkit-touch-callout:none}
 #parla svg{width:30px;height:30px}
 #parla.giu{background:var(--az);color:#00131f}#parla.giu svg{stroke:#00131f}
@@ -28,6 +30,7 @@ fieldset{border:1px solid var(--linea);border-radius:12px;padding:6px 14px;margi
 label{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-height:48px;padding-top:10px}label small{flex-basis:100%;margin:-6px 0 10px 30px}
 input[type=radio],input[type=checkbox]{accent-color:var(--az);width:20px;height:20px}
 .riga{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--linea);background:none;color:var(--tx);font:inherit;font-weight:600;margin-top:10px}
+a.riga{display:flex;align-items:center;justify-content:center;text-decoration:none;box-sizing:border-box}
 .riga.forte{background:var(--az);color:#00131f;border-color:var(--az)}
 .nota{display:flex;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--linea);padding:10px 0}.nota p{overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}.nota small{color:var(--mu)}
 .nota button{flex:none;min-height:48px;min-width:84px;border-radius:12px;border:1px solid var(--linea);background:none;color:var(--az2);font:inherit}
