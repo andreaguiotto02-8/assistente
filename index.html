@@ -25,6 +25,7 @@
   <p id="testo" aria-live="polite">Tocca il tasto e chiedimi dell'Officina, o di' «Segna che…».</p>
 </main>
 <footer>
+  <button id="tel-fare" hidden></button>
   <button id="parla" aria-label="Tocca per parlare, tocca di nuovo per inviare"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="etichetta">Tocca e parla</span></button>
 </footer>
 <dialog id="info">
@@ -44,6 +45,7 @@
     <label><input type="radio" name="modo" value="auto" checked> In diretta <small>se non regge passa da sola alla semplice</small></label>
     <label><input type="radio" name="modo" value="semplice"> Semplice <small>legge la voce del telefono</small></label>
   </fieldset>
+  <button id="apri-tel" class="riga">Willy al posto di Google</button>
   <button id="apri-note" class="riga">Le mie note</button>
   <button id="dimentica" class="riga">Dimentica il discorso</button>
   <button id="chiudi-info" class="riga forte">Chiudi</button>
@@ -53,6 +55,14 @@
   <div id="elenco-note"></div>
   <button id="chiudi-note" class="riga forte">Chiudi</button>
 </dialog>
+<dialog id="tel">
+  <h2>Willy al posto di Google</h2>
+  <p>Con questa app tieni premuto il tasto laterale e parli con Willy, anche a telefono bloccato.</p>
+  <a href="willy.apk" download="willy.apk" class="riga">1. Scarica e installa</a>
+  <button id="tel-collega" class="riga">2. Collega l'app</button>
+  <p id="tel-dove">3. Nell'app tocca «Metti Willy al posto di Google» e scegli Willy voce.</p>
+  <button id="chiudi-tel" class="riga forte">Chiudi</button>
+</dialog>
 <dialog id="avvisi">
   <h2>Un permesso</h2>
   <p id="avvisi-testo">Willy non ti manda notifiche, ma senza questo permesso il telefono può spegnere anche quelle della Centrale.</p>
@@ -61,7 +71,7 @@
 </dialog>
 <dialog id="attiva">
   <h2>Collega questo telefono</h2>
-  <p>Inquadra il codice QR che vedi sul Lenovo, nella pagina «Assistente». In alternativa incolla qui il collegamento.</p>
+  <p id="attiva-come">Inquadra il codice QR che vedi sul Lenovo, nella pagina «Assistente». In alternativa incolla qui il collegamento.</p>
   <input id="link" type="password" autocomplete="off" aria-label="Collegamento copiato dal Lenovo" placeholder="Collegamento">
   <p id="attiva-errore" role="alert"></p>
   <button id="usa-link" class="riga forte">Collega</button>
