@@ -1,9 +1,9 @@
 'use strict';
-const VERSIONE = '0.5.4';
+const VERSIONE = '0.6.0';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo', CHIAVE_MANI = 'assistente-mani';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
-const PAUSA_MS = 1500, PAUSA_LUNGA_MS = 2500, DISCORSO = 40, NESSUNO_MS = 15000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda (piu' lungo se Otto parla gia' da 4 secondi: sta pensando, 29/12 lo interrompeva), attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
+const PAUSA_MS = 1500, PAUSA_LUNGA_MS = 2500, DISCORSO = 40, NESSUNO_MS = 15000, NOME_MS = 8000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda (piu' lungo se Otto parla gia' da 4 secondi: sta pensando, 29/12 lo interrompeva), attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
 
 // ---------- accesso (arriva dal QR del Lenovo: #s=server&c=codice) ----------
 function leggiLink(t) {
@@ -181,11 +181,12 @@ function ferma(t) { libero = false; mostra('pronto', t); }
 // all'apertura: parte da sola se il microfono e' gia' permesso e il telefono lascia usare l'audio, altrimenti basta un tocco
 async function parti() {
   if (Tel && !Tel.davanti()) return; // l'app si ricarica anche da chiusa
-  if (!maniLibere() || !accesso || turno || giu || stato !== 'pronto' || document.hidden || document.querySelector('dialog[open]')) return;
+  const nome = !!Tel && !!Tel.daNome && Tel.daNome();
+  if (!maniLibere() && !nome || !accesso || turno || giu || stato !== 'pronto' || document.hidden || document.querySelector('dialog[open]')) return;
   const invito = () => { if (stato === 'pronto' && !turno) scrivi('Tocca una volta il tasto, poi parliamo senza toccare più niente.'); };
   if (!Tel) try { if ((await navigator.permissions.query({ name: 'microphone' })).state !== 'granted') return invito(); } catch { return invito(); }
   if (!await Audio2.libera()) return invito();
-  if (!turno && !giu && stato === 'pronto' && !document.hidden && !document.querySelector('dialog[open]')) premi();
+  if (!turno && !giu && stato === 'pronto' && !document.hidden && !document.querySelector('dialog[open]')) { premi(); if (nome && turno) { turno.nome = true; segnala('chiamato per nome'); } }
 }
 async function premi() {
   if (giu || !accesso) { if (!accesso) $('attiva').showModal(); return; }
@@ -212,7 +213,7 @@ function silenzio(t) {
   if (t.libero) { // un colpo o un rumore breve non conta come voce
     if (parla) t.parlato++;
     if (parla && t.parlato === VOCE_MIN) t.limite = setTimeout(() => rilascia(), MASSIMO_MS);
-    if (t.parlato < VOCE_MIN) { if (!parla && t.parlato && ora - t.voce > 700) t.parlato = 0; if (ora - t.inizio > NESSUNO_MS) rilascia(true); }
+    if (t.parlato < VOCE_MIN) { if (!parla && t.parlato && ora - t.voce > 700) t.parlato = 0; if (ora - t.inizio > (t.nome ? NOME_MS : NESSUNO_MS)) rilascia(true); }
     else if (ora - t.voce > (t.parlato > DISCORSO ? PAUSA_LUNGA_MS : PAUSA_MS)) rilascia();
     return;
   }
@@ -231,7 +232,8 @@ async function rilascia(niente) {
   try { await t.microfono; } catch { return; }
   await Audio2.smetti();
   if (turno !== t) return;
-  if (niente || t.pezzi.length < 3) { if (t.w) { chiudiLive(); } turno = null; if (t.libero) return ferma('Sono in pausa. Tocca il tasto quando vuoi parlare.'); return mostra('pronto', 'Non ho sentito niente. Tocca il tasto, parla e tocca di nuovo.'); }
+  if (niente || t.pezzi.length < 3) { if (t.w) { chiudiLive(); } turno = null; if (t.nome) { segnala('chiamato per nome a vuoto'); mostra('pronto', ''); libero = false; return Tel.via(); } // attivato per sbaglio: si torna a prima
+    if (t.libero) return ferma('Sono in pausa. Tocca il tasto quando vuoi parlare.'); return mostra('pronto', 'Non ho sentito niente. Tocca il tasto, parla e tocca di nuovo.'); }
   if (t.modo !== 'live') return semplice(t);
   await t.collegato;
   if (turno !== t) return;
@@ -288,9 +290,15 @@ async function leggiStato() {
   $('i-riassunto').textContent = s.riassunto_il || 'non ancora arrivati'; $('i-live').textContent = s.oggi.live; $('i-semplici').textContent = s.oggi.semplici; $('i-scambi').textContent = s.scambi; return s;
 }
 $('versione').textContent = VERSIONE;
+// «Ehi Willy» (Otto, 29/12): c'e' solo nell'app Android 0.3.0 o piu' nuova. Il nome lo riconosce il telefono, qui si accende e si spegne
+function vediEhi() {
+  if (!Tel || !Tel.ehi) return; const [si, sente, guaio] = Tel.ehi().split(','); $('ehi').hidden = bloccato(); $('ehi-si').checked = si === 'si'; $('ehi-sente').value = sente;
+  const n = si !== 'si' ? '' : guaio ? 'Su questo telefono non parte: dillo nella chat (' + guaio + ').' : Tel.assistente() ? '' : 'Per funzionare Willy deve essere al posto di Google.'; $('ehi-nota').textContent = n; $('ehi-nota').hidden = !n;
+}
+$('ehi-si').onchange = $('ehi-sente').onchange = () => { Tel.scegliEhi($('ehi-si').checked, $('ehi-sente').value); setTimeout(vediEhi, 300); };
 let sicuro = 0;
 function tastoDimentica(t) { clearTimeout(sicuro); sicuro = 0; $('dimentica').textContent = t || 'Dimentica il discorso'; }
-$('apri-info').onclick = () => { if (!accesso) return $('attiva').showModal(); if (giu && turno && turno.libero) rilascia(true); tastoDimentica(); $('info').showModal(); leggiStato().catch(() => { $('i-riassunto').textContent = 'non leggibili ora'; }); };
+$('apri-info').onclick = () => { if (!accesso) return $('attiva').showModal(); if (giu && turno && turno.libero) rilascia(true); tastoDimentica(); vediEhi(); $('info').showModal(); leggiStato().catch(() => { $('i-riassunto').textContent = 'non leggibili ora'; }); };
 async function leggiNote() {
   const v = $('elenco-note'); v.textContent = 'Un attimo…';
   try {
