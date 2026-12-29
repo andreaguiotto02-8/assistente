@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE = '0.5.2';
+const VERSIONE = '0.5.3';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo', CHIAVE_MANI = 'assistente-mani';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
@@ -14,6 +14,7 @@ let accesso = null;
 // dentro l'app Android (telefono/): da' il collegamento, il blocco dello schermo, la voce che legge. Nel browser non c'e' e tutto resta com'era
 const Tel = window.Tel && typeof window.Tel.accesso === 'function' ? window.Tel : null, bloccato = () => !!Tel && Tel.bloccato();
 try { accesso = Tel ? JSON.parse(Tel.accesso()) : JSON.parse(localStorage.getItem(CHIAVE_ACCESSO)); } catch {}
+if (Tel && accesso && /^(si|no),(auto|semplice)$/.test(accesso.p) && !localStorage.getItem(CHIAVE_MANI) && !localStorage.getItem(CHIAVE_MODO)) { const p = accesso.p.split(','); localStorage.setItem(CHIAVE_MANI, p[0]); localStorage.setItem(CHIAVE_MODO, p[1]); } // l'app parte con le stesse scelte della pagina
 if (location.hash.length > 1) { const n = leggiLink(location.hash); if (n) { accesso = n; localStorage.setItem(CHIAVE_ACCESSO, JSON.stringify(n)); } history.replaceState(null, '', location.pathname); }
 
 async function server(azione, dati, ms = 25000) {
@@ -257,13 +258,25 @@ function barra() {
   const b = bloccato(), fare = Tel && accesso ? b ? 'Sblocca per note e modifiche' : Tel.assistente() ? '' : 'Metti Willy al posto di Google' : '';
   $('apri-info').hidden = b; $('tel-fare').hidden = !fare; $('tel-fare').textContent = fare;
 }
+function riprendi() {
+  let r = null; try { r = JSON.parse(sessionStorage.getItem('assistente-ricordo')); } catch {} if (!r) return;
+  if (bloccato()) { r[2] = []; sessionStorage.setItem('assistente-ricordo', JSON.stringify(r)); return; } // usato da bloccato: poi i riquadri vecchi non servono piu'
+  sessionStorage.removeItem('assistente-ricordo');
+  $('tua').textContent = r[0]; $('testo').textContent = r[1]; if (Tel.daTasto && Tel.daTasto()) return; // chiamato col tasto: si parla subito
+  for (const x of r[2]) if ($(x) && !$(x).open) { if (x === 'note') $('apri-note').click(); else $(x).showModal(); }
+}
 let eraBloccato = bloccato();
 if (Tel) window.telefono = cosa => {
   if (cosa === 'letto') return void (letto && letto());
   // chiusa: niente discorsi o note a vista, il telefono puo' finire in mano ad altri
-  if (cosa === 'chiuso') { chiudi(); for (const d of document.querySelectorAll('dialog[open]')) if (d.id !== 'attiva') d.close(); $('tua').textContent = ''; $('testo').textContent = ''; return; }
+  // tornano com'erano, come sul sito, solo a telefono sbloccato
+  if (cosa === 'chiuso') {
+    chiudi(); const v = [...document.querySelectorAll('dialog[open]')].filter(d => d.id !== 'attiva'); if ($('tua').textContent || $('testo').textContent || v.length) sessionStorage.setItem('assistente-ricordo', JSON.stringify([$('tua').textContent, $('testo').textContent, v.map(d => d.id)]));
+    for (const d of v) d.close(); $('tua').textContent = ''; $('testo').textContent = ''; return;
+  }
   if (eraBloccato !== bloccato()) { eraBloccato = bloccato(); if (turno) chiudi(); else chiudiLive(); } // cambia cio' che Willy puo' fare
   if (stato === 'errore' && accesso) mostra('pronto', '');
+  riprendi();
   barra(); parti();
 };
 $('tel-fare').onclick = () => { if (bloccato()) { chiudi(); Tel.sblocca(); } else Tel.scegliAssistente(); };
@@ -296,7 +309,7 @@ $('apri-note').onclick = () => { $('info').close(); $('note').showModal(); leggi
 $('apri-tel').onclick = () => { $('info').close(); $('tel').showModal(); };
 $('chiudi-tel').onclick = () => $('tel').close();
 // passa il collegamento solo all'app con quel nome esatto; se non c'e' ancora, si resta qui
-$('tel-collega').onclick = () => { if (accesso) location.href = `intent://collega#Intent;scheme=willy;package=it.otto.willytel;S.s=${encodeURIComponent(accesso.server)};S.c=${encodeURIComponent(accesso.codice)};S.browser_fallback_url=${encodeURIComponent(location.origin + location.pathname)};end`; };
+$('tel-collega').onclick = () => { if (accesso) location.href = `intent://collega#Intent;scheme=willy;package=it.otto.willytel;S.s=${encodeURIComponent(accesso.server)};S.c=${encodeURIComponent(accesso.codice)};S.p=${encodeURIComponent((maniLibere() ? 'si' : 'no') + ',' + (localStorage.getItem(CHIAVE_MODO) === 'semplice' ? 'semplice' : 'auto'))};S.browser_fallback_url=${encodeURIComponent(location.origin + location.pathname)};end`; };
 $('chiudi-note').onclick = () => $('note').close();
 $('chiudi-info').onclick = () => $('info').close();
 $('dimentica').onclick = async () => {
