@@ -1,9 +1,9 @@
 'use strict';
-const VERSIONE = '0.5.0';
+const VERSIONE = '0.5.1';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo', CHIAVE_MANI = 'assistente-mani';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
-const PAUSA_MS = 1500, NESSUNO_MS = 25000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda, attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
+const PAUSA_MS = 1500, NESSUNO_MS = 15000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda, attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
 
 // ---------- accesso (arriva dal QR del Lenovo: #s=server&c=codice) ----------
 function leggiLink(t) {
