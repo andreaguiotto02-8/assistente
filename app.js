@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE = '0.5.1';
+const VERSIONE = '0.5.2';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo', CHIAVE_MANI = 'assistente-mani';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
@@ -11,11 +11,13 @@ function leggiLink(t) {
   return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,}\/exec$/.test(s) && /^[\w-]{20,}$/.test(c) ? { server: s, codice: c } : null;
 }
 let accesso = null;
-try { accesso = JSON.parse(localStorage.getItem(CHIAVE_ACCESSO)); } catch {}
+// dentro l'app Android (telefono/): da' il collegamento, il blocco dello schermo, la voce che legge. Nel browser non c'e' e tutto resta com'era
+const Tel = window.Tel && typeof window.Tel.accesso === 'function' ? window.Tel : null, bloccato = () => !!Tel && Tel.bloccato();
+try { accesso = Tel ? JSON.parse(Tel.accesso()) : JSON.parse(localStorage.getItem(CHIAVE_ACCESSO)); } catch {}
 if (location.hash.length > 1) { const n = leggiLink(location.hash); if (n) { accesso = n; localStorage.setItem(CHIAVE_ACCESSO, JSON.stringify(n)); } history.replaceState(null, '', location.pathname); }
 
 async function server(azione, dati, ms = 25000) {
-  const r = await fetch(accesso.server, { method: 'POST', body: JSON.stringify({ codice: accesso.codice, azione, ...dati }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: AbortSignal.timeout(ms) });
+  const r = await fetch(accesso.server, { method: 'POST', body: JSON.stringify({ codice: accesso.codice, azione, ...dati, ...(bloccato() && { bloccato: true }) }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: AbortSignal.timeout(ms) });
   const j = await r.json(); if (!j.ok) throw new Error(j.errore || 'server'); return j;
 }
 
@@ -24,6 +26,7 @@ let stato = 'pronto';
 const NOMI = { pronto: PRONTO, ascolto: 'Ti ascolto', penso: 'Ci penso', parlo: 'Rispondo', errore: 'Qualcosa non va', spento: 'Da collegare' };
 let sveglio = null; // schermo acceso mentre si parla
 async function schermo(si) {
+  if (Tel) return Tel.schermo(si);
   if (!navigator.wakeLock) return;
   try { if (si && !sveglio) { sveglio = navigator.wakeLock.request('screen'); await sveglio; } else if (!si && sveglio) { const w = sveglio; sveglio = null; (await w).release(); } } catch { sveglio = null; }
 }
@@ -55,14 +58,16 @@ function wav(pezzi) {
 // ---------- voce in diretta ----------
 let live = null, aprendo = null, turno = null, riposo = 0, falliti = 0, vocePronta = false;
 const modo = () => localStorage.getItem(CHIAVE_MODO) === 'semplice' || falliti >= 2 ? 'semplice' : 'live';
-function chiudiLive() { clearTimeout(riposo); const l = live; live = null; if (l) { l.onclose = l.onmessage = l.onerror = null; l.close(); } if (accesso) linea(null, 'A riposo'); }
+let giroLive = 0; // un collegamento ancora in arrivo quando si chiude non vale piu': potrebbe avere i permessi di prima (telefono sbloccato)
+function chiudiLive() { clearTimeout(riposo); giroLive++; aprendo = null; const l = live; live = null; if (l) { l.onclose = l.onmessage = l.onerror = null; l.close(); } if (accesso) linea(null, 'A riposo'); }
 function riposa() { clearTimeout(riposo); riposo = setTimeout(() => { if (stato === 'pronto' || stato === 'errore') chiudiLive(); else riposa(); }, RIPOSO_MS); }
 function apriLive() {
   if (live && live.readyState === 1) return Promise.resolve(live);
   if (aprendo) return aprendo;
   linea(null, 'Mi collego…');
-  aprendo = (async () => {
+  const io = giroLive, mio = aprendo = (async () => {
     const g = await server('live', { riserva: falliti > 0, v: 3 });
+    if (io !== giroLive) throw new Error('chiuso');
     return await new Promise((ok, no) => {
       const w = new WebSocket(g.indirizzo + '?access_token=' + encodeURIComponent(g.gettone)); w.binaryType = 'arraybuffer';
       const scade = setTimeout(() => { w.onclose = null; w.close(); no(new Error('rete')); }, 12000);
@@ -70,16 +75,16 @@ function apriLive() {
       w.onclose = () => { clearTimeout(scade); no(new Error('rete')); if (live === w) { live = null; linea(null, 'A riposo'); if (turno && turno.modo === 'live' && turno.rilasciato) ripiega(turno); } };
       w.onmessage = m => {
         const j = JSON.parse(typeof m.data === 'string' ? m.data : new TextDecoder().decode(m.data));
-        if (j.setupComplete) { clearTimeout(scade); live = w; w.nato = Date.now(); linea(true, 'Voce in diretta'); ok(w); return; }
+        if (j.setupComplete) { clearTimeout(scade); if (io !== giroLive) { w.onclose = null; w.close(); return no(new Error('chiuso')); } live = w; w.nato = Date.now(); linea(true, 'Voce in diretta'); ok(w); return; }
         if (j.goAway) { w.vecchio = true; return; } // finisce la risposta, poi si ricollega ricordando il discorso
         if (j.usageMetadata && turno) consumo(turno.uso, j.usageMetadata);
         if (j.toolCall) strumenti(w, j.toolCall);
         if (j.serverContent) arriva(j.serverContent);
       };
     });
-  })().finally(() => { aprendo = null; });
-  aprendo.catch(() => {});
-  return aprendo;
+  })().finally(() => { if (aprendo === mio) aprendo = null; });
+  mio.catch(() => {});
+  return mio;
 }
 function arriva(s) {
   const t = turno; if (!t || t.modo !== 'live' || !t.rilasciato) return; // resti della risposta interrotta
@@ -153,7 +158,9 @@ async function semplice(t) {
     if (numero === t.id) { mostra('pronto'); riascolta(t.id); }
   } catch (e) { if (turno === t) { turno = null; sbaglio(e); } }
 }
+let letto = null; // l'app ha finito di leggere
 function leggi(testo, id) {
+  if (Tel) return new Promise(ok => { const fine = () => { clearTimeout(z); letto = null; if (numero === id) vocePronta = false; ok(); }, z = setTimeout(fine, 5000 + testo.length * 110); letto = fine; vocePronta = true; Tel.leggi(testo); });
   return new Promise(ok => {
     if (!window.speechSynthesis) return ok();
     const u = new SpeechSynthesisUtterance(testo); u.lang = 'it-IT';
@@ -172,9 +179,10 @@ function riascolta(id) { if (libero && numero === id) setTimeout(() => { if (lib
 function ferma(t) { libero = false; mostra('pronto', t); }
 // all'apertura: parte da sola se il microfono e' gia' permesso e il telefono lascia usare l'audio, altrimenti basta un tocco
 async function parti() {
+  if (Tel && !Tel.davanti()) return; // l'app si ricarica anche da chiusa
   if (!maniLibere() || !accesso || turno || giu || stato !== 'pronto' || document.hidden || document.querySelector('dialog[open]')) return;
   const invito = () => { if (stato === 'pronto' && !turno) scrivi('Tocca una volta il tasto, poi parliamo senza toccare più niente.'); };
-  try { if ((await navigator.permissions.query({ name: 'microphone' })).state !== 'granted') return invito(); } catch { return invito(); }
+  if (!Tel) try { if ((await navigator.permissions.query({ name: 'microphone' })).state !== 'granted') return invito(); } catch { return invito(); }
   if (!await Audio2.libera()) return invito();
   if (!turno && !giu && stato === 'pronto' && !document.hidden && !document.querySelector('dialog[open]')) premi();
 }
@@ -238,12 +246,27 @@ tasto.addEventListener('click', () => {
 tasto.addEventListener('keydown', e => { if (e.repeat) e.preventDefault(); });
 tasto.addEventListener('contextmenu', e => e.preventDefault());
 // app non piu' davanti: microfono spento, niente voce, collegamento chiuso
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return void parti();
-  libero = false;
+function chiudi() {
+  libero = false; if (letto) letto(); if (Tel) Tel.zitto();
   if (turno) { clearTimeout(turno.attesa); clearTimeout(turno.limite); turno = null; }
   numero++; molla(); Audio2.smetti(); Audio2.zitto(); chiudiLive(); if (accesso) mostra('pronto');
-});
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) chiudi(); else if (!Tel) parti(); });
+// l'app Android avvisa quando si apre, si chiude o ha finito di leggere
+function barra() {
+  const b = bloccato(), fare = Tel && accesso ? b ? 'Sblocca per note e modifiche' : Tel.assistente() ? '' : 'Metti Willy al posto di Google' : '';
+  $('apri-info').hidden = b; $('tel-fare').hidden = !fare; $('tel-fare').textContent = fare;
+}
+let eraBloccato = bloccato();
+if (Tel) window.telefono = cosa => {
+  if (cosa === 'letto') return void (letto && letto());
+  // chiusa: niente discorsi o note a vista, il telefono puo' finire in mano ad altri
+  if (cosa === 'chiuso') { chiudi(); for (const d of document.querySelectorAll('dialog[open]')) if (d.id !== 'attiva') d.close(); $('tua').textContent = ''; $('testo').textContent = ''; return; }
+  if (eraBloccato !== bloccato()) { eraBloccato = bloccato(); if (turno) chiudi(); else chiudiLive(); } // cambia cio' che Willy puo' fare
+  if (stato === 'errore' && accesso) mostra('pronto', '');
+  barra(); parti();
+};
+$('tel-fare').onclick = () => { if (bloccato()) { chiudi(); Tel.sblocca(); } else Tel.scegliAssistente(); };
 
 // ---------- informazioni ----------
 async function leggiStato() {
@@ -270,6 +293,10 @@ async function leggiNote() {
   } catch { v.textContent = 'Non riesco a leggerle ora. Riprova.'; }
 }
 $('apri-note').onclick = () => { $('info').close(); $('note').showModal(); leggiNote(); };
+$('apri-tel').onclick = () => { $('info').close(); $('tel').showModal(); };
+$('chiudi-tel').onclick = () => $('tel').close();
+// passa il collegamento solo all'app con quel nome esatto; se non c'e' ancora, si resta qui
+$('tel-collega').onclick = () => { if (accesso) location.href = `intent://collega#Intent;scheme=willy;package=it.otto.willytel;S.s=${encodeURIComponent(accesso.server)};S.c=${encodeURIComponent(accesso.codice)};S.browser_fallback_url=${encodeURIComponent(location.origin + location.pathname)};end`; };
 $('chiudi-note').onclick = () => $('note').close();
 $('chiudi-info').onclick = () => $('info').close();
 $('dimentica').onclick = async () => {
@@ -279,7 +306,9 @@ $('dimentica').onclick = async () => {
 for (const r of document.getElementsByName('modo')) { r.checked = r.value === (localStorage.getItem(CHIAVE_MODO) || 'auto'); r.onchange = () => { localStorage.setItem(CHIAVE_MODO, r.value); falliti = 0; chiudiLive(); }; }
 $('mani').checked = maniLibere(); $('mani').onchange = () => { localStorage.setItem(CHIAVE_MANI, $('mani').checked ? 'si' : 'no'); libero = false; };
 $('attiva').addEventListener('cancel', e => e.preventDefault());
+if (Tel) { $('apri-tel').hidden = true; $('attiva-come').textContent = 'Apri Willy come hai sempre fatto, poi impostazioni in alto, «Willy al posto di Google», «Collega l\'app».'; $('link').hidden = true; $('usa-link').textContent = 'Apri la pagina di Willy'; $('versione').textContent += ' · app ' + Tel.versione(); }
 $('usa-link').onclick = () => {
+  if (Tel) return Tel.apriPagina();
   const n = leggiLink($('link').value); $('link').value = '';
   if (!n) { $('attiva-errore').textContent = 'Questo collegamento non è quello giusto.'; return; }
   accesso = n; localStorage.setItem(CHIAVE_ACCESSO, JSON.stringify(n)); $('attiva').close(); avvia().then(parti);
@@ -297,9 +326,10 @@ function controllaAvvisi() {
   if (Notification.permission === 'denied') { $('avvisi-testo').textContent = 'Le notifiche di Willy sono spente e così si spengono anche quelle della Centrale. Accendile dal telefono: Impostazioni, App, Willy (o Gilda, il vecchio nome), Notifiche.'; $('avvisi-si').hidden = true; $('avvisi-no').textContent = 'Ho capito'; }
   $('avvisi').showModal();
 }
-for (const d of ['avvisi', 'info', 'note']) $(d).addEventListener('close', () => setTimeout(parti, 300));
+for (const d of ['avvisi', 'info', 'note', 'tel']) $(d).addEventListener('close', () => setTimeout(parti, 300));
 const rimanda = g => localStorage.setItem(CHIAVE_AVVISI, Date.now() + g * 86400000);
 $('avvisi-si').onclick = async () => { try { if (await Notification.requestPermission() !== 'granted') rimanda(7); } catch {} $('avvisi').close(); };
 $('avvisi-no').onclick = () => { rimanda(7); $('avvisi').close(); };
+if (Tel) barra();
 avvia().then(controllaAvvisi).then(parti);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
