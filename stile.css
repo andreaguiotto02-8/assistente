@@ -26,7 +26,7 @@ h2{font-size:20px;margin-bottom:12px}h2 small,label small{color:var(--mu);font-w
 dl{display:grid;grid-template-columns:1fr auto;gap:10px 12px;font-size:15px}dt{color:var(--mu)}dd{text-align:right;font-variant-numeric:tabular-nums}
 fieldset{border:1px solid var(--linea);border-radius:12px;padding:6px 14px;margin:16px 0}legend{color:var(--mu);font-size:14px;padding:0 6px}
 label{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-height:48px;padding-top:10px}label small{flex-basis:100%;margin:-6px 0 10px 30px}
-input[type=radio]{accent-color:var(--az);width:20px;height:20px}
+input[type=radio],input[type=checkbox]{accent-color:var(--az);width:20px;height:20px}
 .riga{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--linea);background:none;color:var(--tx);font:inherit;font-weight:600;margin-top:10px}
 .riga.forte{background:var(--az);color:#00131f;border-color:var(--az)}
 .nota{display:flex;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--linea);padding:10px 0}.nota p{overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}.nota small{color:var(--mu)}
