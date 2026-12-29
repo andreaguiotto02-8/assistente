@@ -1,5 +1,5 @@
 'use strict';
-/* Microfono e altoparlante. Il microfono e' acceso solo tra il primo e il secondo tocco (o fino a un silenzio lungo): poi la traccia viene spenta. */
+/* Microfono e altoparlante. Il microfono e' acceso solo tra il primo e il secondo tocco (o fino a un silenzio); a mani libere si riapre dopo ogni risposta, mai mentre Willy parla: poi la traccia viene spenta. */
 const Audio2 = (() => {
   let ctx, flusso, nodo, sorgente, suPezzo = null, uscita, analisi, fine = 0, attivi = new Set(), livMic = 0, svuotato = null;
   async function sveglia() {
@@ -10,6 +10,8 @@ const Audio2 = (() => {
     }
     if (ctx.state !== 'running') await ctx.resume();
   }
+  // true se il telefono lascia usare l'audio senza un tocco: resume() altrimenti resta in attesa per sempre
+  async function libera() { try { await Promise.race([sveglia(), new Promise(r => setTimeout(r, 1500))]); } catch {} return !!ctx && ctx.state === 'running'; }
   function spegni() { if (flusso) flusso.getTracks().forEach(t => t.stop()); if (sorgente) sorgente.disconnect(); if (nodo) { nodo.port.onmessage = null; nodo.disconnect(); } flusso = sorgente = nodo = null; livMic = 0; }
   async function ascolta(cb) {
     await sveglia(); spegni();
@@ -33,7 +35,7 @@ const Audio2 = (() => {
   function zitto() { for (const s of attivi) { s.onended = null; try { s.stop(); } catch {} } attivi.clear(); fine = 0; if (window.speechSynthesis) speechSynthesis.cancel(); }
   const buf = new Uint8Array(512);
   return {
-    sveglia, ascolta, smetti, suona, zitto,
+    sveglia, libera, ascolta, smetti, suona, zitto,
     resta: () => ctx ? Math.max(0, fine - ctx.currentTime) * (attivi.size ? 1 : 0) : 0,
     livelloMic: () => Math.min(1, livMic * 7),
     livelloVoce: () => { if (!analisi || !attivi.size) return 0; analisi.getByteTimeDomainData(buf); let e = 0; for (const v of buf) e += (v - 128) ** 2; return Math.min(1, Math.sqrt(e / buf.length) / 26); }
