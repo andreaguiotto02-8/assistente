@@ -1,9 +1,9 @@
 'use strict';
-const VERSIONE = '0.6.0';
+const VERSIONE = '0.6.1';
 const CHIAVE_ACCESSO = 'assistente-accesso', CHIAVE_MODO = 'assistente-modo', CHIAVE_MANI = 'assistente-mani';
 const $ = id => document.getElementById(id);
 const PRONTO = 'Pronto', MASSIMO_MS = 60000, MINIMO_MS = 400, SILENZIO_MS = 8000, NIENTE_MS = 12000, RIPOSO_MS = 120000, FRESCO_MS = 180000;
-const PAUSA_MS = 1500, PAUSA_LUNGA_MS = 2500, DISCORSO = 40, NESSUNO_MS = 15000, NOME_MS = 8000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda (piu' lungo se Otto parla gia' da 4 secondi: sta pensando, 29/12 lo interrompeva), attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
+const PAUSA_MS = 2000, PAUSA_LUNGA_MS = 3500, DISCORSO = 25, ASPETTA_DATI_MS = 1500, NESSUNO_MS = 15000, NOME_MS = 8000, ECO_MS = 500, VOCE_MIN = 3; // mani libere: silenzio che manda (piu' lungo se Otto parla gia' da 2,5 secondi: sta pensando; 29/12 e 2/01 lo interrompeva), attesa a vuoto prima di fermarsi, respiro dopo la voce di Willy, pezzi da 100 ms che contano come voce
 
 // ---------- accesso (arriva dal QR del Lenovo: #s=server&c=codice) ----------
 function leggiLink(t) {
@@ -76,7 +76,7 @@ function apriLive() {
       w.onclose = () => { clearTimeout(scade); no(new Error('rete')); if (live === w) { live = null; linea(null, 'A riposo'); if (turno && turno.modo === 'live' && turno.rilasciato) ripiega(turno); } };
       w.onmessage = m => {
         const j = JSON.parse(typeof m.data === 'string' ? m.data : new TextDecoder().decode(m.data));
-        if (j.setupComplete) { clearTimeout(scade); if (io !== giroLive) { w.onclose = null; w.close(); return no(new Error('chiuso')); } live = w; w.nato = Date.now(); linea(true, 'Voce in diretta'); ok(w); return; }
+        if (j.setupComplete) { clearTimeout(scade); if (io !== giroLive) { w.onclose = null; w.close(); return no(new Error('chiuso')); } live = w; w.nato = Date.now(); w.dati = g.dati; linea(true, 'Voce in diretta'); ok(w); return; }
         if (j.goAway) { w.vecchio = true; return; } // finisce la risposta, poi si ricollega ricordando il discorso
         if (j.usageMetadata && turno) consumo(turno.uso, j.usageMetadata);
         if (j.toolCall) strumenti(w, j.toolCall);
@@ -121,7 +121,7 @@ async function strumenti(w, c) {
   if (!t.suono) linea(true, 'Cerco…');
   const risposte = await Promise.all((c.functionCalls || []).map(async f => {
     let esito = { errore: 'collegamento non riuscito: di\' che non ci sei riuscito' };
-    try { const r = await server('strumento', { nome: f.name, args: f.args || {}, turno: nascita + '-' + t.id, detto: t.domanda.trim().slice(-300) }); esito = r.esito; if (r.fatto) t.fatto = r.fatto; if (r.avviso) t.avviso = r.avviso; } catch {}
+    try { const r = await server('strumento', { nome: f.name, args: f.args || {}, turno: nascita + '-' + t.id, detto: t.domanda.trim().slice(-300), dati: w.dati }); esito = r.esito; if (r.fatto) t.fatto = r.fatto; if (r.avviso) t.avviso = r.avviso; } catch {}
     return { id: f.id, name: f.name, response: esito };
   }));
   t.inCorso = false; t.uso.c += risposte.length;
@@ -199,15 +199,23 @@ async function premi() {
   mostra('ascolto', ''); $('tua').textContent = '';
   if (navigator.vibrate) navigator.vibrate(12);
   if (live && (live.vecchio || Date.now() - live.nato > FRESCO_MS)) chiudiLive(); // si ricollega con i dati di adesso, ricordando il discorso
+  if (t.modo === 'live' && live && live.dati !== undefined) t.fresco = rinfresca(t, live); // discorso gia' aperto: mentre Otto parla si chiede se l'Officina e' cambiata
   if (t.modo === 'live') t.collegato = apriLive().then(w => { if (turno !== t) return; t.w = w; svuota(t); }, e => { t.errore = e; });
   t.microfono = Audio2.ascolta(p => { t.pezzi.push(p); silenzio(t); if (t.libero && t.parlato < VOCE_MIN && t.pezzi.length > 8) t.pezzi.shift(); if (t.w) svuota(t); }); // a mani libere il silenzio prima della voce si butta
   try { await t.microfono; if (!giu && turno !== t) Audio2.smetti(); } catch (e) { if (turno === t) { turno = null; molla(); clearTimeout(t.limite); sbaglio(e); } }
 }
+// I dati nuovi entrano nel discorso insieme alla domanda: cosi' Willy sa anche quello che e' successo un minuto fa
+function rinfresca(t, w) {
+  return server('fresco', { ha: w.dati }, 8000).then(r => {
+    if (!r.testo) return; w.novita = { dati: r.dati, testo: r.testo }; if (turno === t && t.aperto && !t.rilasciato) novita(w);
+  }, () => {});
+}
+function novita(w) { const n = w.novita; if (!n) return; w.novita = null; w.dati = n.dati; manda(w, { text: 'AGGIORNAMENTO AUTOMATICO, non è Otto che parla.\n' + n.testo + '\nFINE AGGIORNAMENTO. Adesso rispondi solo alla domanda a voce di Otto.' }); }
 // Otto si e' dimenticato il secondo tocco: dopo un silenzio lungo il microfono si spegne da solo
 function silenzio(t) {
   if (!giu || turno !== t) return;
   const l = Audio2.livelloMic(), ora = Date.now();
-  t.fondo = t.fondo === undefined ? Math.min(l, 0.05) : l < t.fondo ? l : t.fondo + (l - t.fondo) * 0.01; // rumore della stanza
+  t.fondo = t.fondo === undefined ? Math.min(l, 0.05) : l < t.fondo ? l : t.fondo + (l - t.fondo) * 0.003; // rumore della stanza. Piano: se sale in fretta, in una frase lunga scambia la voce di Otto per rumore e lo interrompe (2/01)
   const parla = l > Math.max(0.1, Math.min(t.fondo * 2.5, 0.5));
   if (parla) t.voce = ora;
   if (t.libero) { // un colpo o un rumore breve non conta come voce
@@ -221,7 +229,7 @@ function silenzio(t) {
 }
 function svuota(t) {
   if (turno !== t || t.w.readyState !== 1 || t.libero && t.parlato < VOCE_MIN) return;
-  if (!t.aperto) { t.aperto = true; manda(t.w, { activityStart: {} }); }
+  if (!t.aperto) { t.aperto = true; manda(t.w, { activityStart: {} }); novita(t.w); }
   while (t.mandati < t.pezzi.length) invia(t.w, t.pezzi[t.mandati++]);
 }
 function molla() { giu = false; $('parla').classList.remove('giu'); $('etichetta').textContent = 'Tocca e parla'; }
@@ -238,7 +246,9 @@ async function rilascia(niente) {
   await t.collegato;
   if (turno !== t) return;
   if (!t.w || t.w.readyState !== 1) { if (t.errore && /^(codice|troppe)$/.test(t.errore.message)) { turno = null; return sbaglio(t.errore); } return ripiega(t); }
-  svuota(t); t.rilasciato = true; manda(t.w, { activityEnd: {} });
+  if (t.fresco) await Promise.race([t.fresco, new Promise(r => setTimeout(r, ASPETTA_DATI_MS))]); // domanda cortissima: un attimo per i dati nuovi
+  if (turno !== t) return; if (t.w.readyState !== 1) return ripiega(t);
+  svuota(t); novita(t.w); t.rilasciato = true; manda(t.w, { activityEnd: {} });
   t.attesa = setTimeout(() => ripiega(t), 9000);
 }
 const tasto = $('parla');
